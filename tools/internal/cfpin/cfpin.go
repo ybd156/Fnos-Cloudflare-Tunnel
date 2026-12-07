@@ -44,9 +44,9 @@ func (p Pin) URL() string {
 // version bumped without re-deriving the hash (or a swapped same-version
 // rebuild) fails the build.
 var Pinned = Pin{
-	Version: "2026.11.2",
+	Version: "2026.12.0",
 	Asset:   "cloudflared-linux-amd64",
-	SHA256:  "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf",
+	SHA256:  "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
 }
 
 // Dest is where the binary must live for fnpack to pick it up.
