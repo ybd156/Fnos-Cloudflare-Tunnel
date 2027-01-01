@@ -59,7 +59,7 @@ fnos-cloudflared/
 ├── src/                         # 后端：paths / config / state / logs / cloudflared /
 │                                #       supervisor / tunnels / account / dns / http
 ├── cloudflared/                 # fnpack 工程目录（目录名必须等于 appname）
-│   ├── manifest                 # 应用元信息（version 2.0.3，无 install_dep_apps）
+│   ├── manifest                 # 应用元信息（version 2.0.4，无 install_dep_apps）
 │   ├── ICON.svg / ICON.PNG / ICON_256.PNG
 │   ├── app/www/                 # index.html + style.css + app.js + icon.png（编译进二进制）
 │   ├── app/ui/config            # 应用入口配置

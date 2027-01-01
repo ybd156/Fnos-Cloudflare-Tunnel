@@ -61,6 +61,12 @@ pub async fn check(st: &Arc<AppState>, id: &str) -> DnsReport {
     rep
 }
 
+fn route_dns_args(reference: &str, host: &str) -> Vec<String> {
+    // --overwrite-dns replaces an existing A / AAAA / CNAME with the tunnel CNAME;
+    // without it cloudflared fails with code 1003 when the host already exists.
+    vec!["tunnel".into(), "route".into(), "dns".into(), "--overwrite-dns".into(), reference.into(), host.into()]
+}
+
 /// Ensure every hostname has a CNAME to the tunnel; route the missing ones with cloudflared.
 pub async fn ensure(st: &Arc<AppState>, id: &str) -> DnsReport {
     let rep = check(st, id).await;
@@ -71,7 +77,7 @@ pub async fn ensure(st: &Arc<AppState>, id: &str) -> DnsReport {
     out.routed.clear(); out.failed.clear();
     for h in &rep.failed {
         let reference = if !t.tunnel_name.is_empty() { t.tunnel_name.clone() } else if !t.tunnel_id.is_empty() { t.tunnel_id.clone() } else { t.id.clone() };
-        let args = vec!["tunnel".to_string(), "route".into(), "dns".into(), reference, h.clone()];
+        let args = route_dns_args(&reference, h);
         match crate::cloudflared::run_quick(&st.paths, &bin, &args, 30).await {
             Ok(r) if r.ok => { out.routed.push(h.clone()); st.app("INFO", &format!("DNS 路由已添加：{h} → {}", t.tunnel_id)); }
             Ok(r) => { out.failed.push(h.clone()); out.status = "failed".into(); st.app("WARN", &format!("DNS 路由失败 {h}：{}", r.stderr.lines().last().unwrap_or(""))) ; }
@@ -212,4 +218,12 @@ mod tests {
         assert_eq!(target_of(&st, "missing"), None);
         std::fs::remove_dir_all(&d).ok();
     }
+    #[test]
+    fn route_dns_overwrites_existing_records() {
+        let a = route_dns_args("my-tunnel", "nas.example.com");
+        assert_eq!(a[0..3], ["tunnel", "route", "dns"]);
+        assert!(a.iter().any(|x| x == "--overwrite-dns"), "must overwrite existing A/AAAA/CNAME records: {a:?}");
+        assert!(a.ends_with(&["my-tunnel".to_string(), "nas.example.com".to_string()]));
+    }
+
 }

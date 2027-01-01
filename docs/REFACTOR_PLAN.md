@@ -121,3 +121,7 @@ src/
 - **更新下载多线路加速**：先通过 GitHub API 查询最新版本，已是最新时约 1 秒返回、不再重复下载约 39MB；需要更新时 `account::update_candidates` 并发请求 GitHub 官方与 ghfast.top、gh-proxy.com、ghproxy.net、gh-proxy.org、hub.gitmirror.com、ghproxy.cc、mirror.ghproxy.com，最先通过 ELF/大小校验的线路胜出；`FNCFD_UPDATE_MIRRORS` 可覆盖线路列表；下载版本不高于内置时不安装。
 - **桌面与浏览器图标缓存**：`ui/images/icon2_{64,256}.png`、`ui/config` 引用与 `www/icon2.png` favicon 改名，旧缓存路径不再命中旧橙色图标。
 - 单元测试增至 33 个。
+
+## 13. 2.0.4 修复记录
+
+- **DNS 路由修复 1003**：`dns::ensure` 调用 `cloudflared tunnel route dns` 时补上 `--overwrite-dns`，主机名已存在 A / AAAA / CNAME 时不再报 “record with that host already exists”，自动覆盖为隧道 CNAME。新增 `route_dns_args` 与回归测试，单元测试共 34 个。
