@@ -166,7 +166,7 @@ const state = {
   account: { loggedIn: false, status: 'idle', url: '', error: '', checking: false, checks: null, certPath: '', remote: [], query: '' },
   settings: { ...DEFAULT_SETTINGS },
   savedSettings: { ...DEFAULT_SETTINGS },
-  binary: { path: '', version: '', builtin_version: '', updated: false, exists: false },
+  binary: { path: '', version: '', builtin_version: '', updated: false, exists: false, stale_version: '' },
   server: { version: '', startedAt: '', uptimeSec: 0, rust: false, gatewayPrefix: '' },
   logView: { tunnel: { filter: 'all', q: '', paused: false, linenos: true }, app: { filter: 'all', q: '', paused: false, linenos: true } },
   ui: { modal: null, menu: null, toast: null, probing: false, dnsBusy: false, binBusy: false, refreshing: false, saving: false, accountBusy: false, connected: true },
@@ -530,7 +530,7 @@ function sidebarHtml() {
   const item = (name, href, icon, label, extra = '') =>
     '<a class="nav-item ' + (active(name) ? 'is-active' : '') + '" href="' + href + '"' + (active(name) ? ' aria-current="page"' : '') + '>' + ic(icon) + '<span>' + label + '</span>' + extra + '</a>';
   return '<aside class="sidebar">' +
-    '<div class="brand"><img src="icon.png" alt=""><div><div class="brand-name">Cloudflare Tunnel</div><div class="brand-sub">飞牛 fnOS · 内网穿透</div></div></div>' +
+    '<div class="brand"><img src="icon2.png" alt=""><div><div class="brand-name">Cloudflare Tunnel</div><div class="brand-sub">飞牛 fnOS · 内网穿透</div></div></div>' +
     '<div class="nav-label">工作台</div>' +
     '<nav class="nav" aria-label="主导航">' +
     item('tunnels', '#/tunnels', 'route', '隧道', '<span class="nav-count' + (errCount ? ' is-alert' : '') + '">' + state.tunnels.length + '</span>') +
@@ -539,7 +539,7 @@ function sidebarHtml() {
     item('settings', '#/settings', 'settings', '设置') +
     '</nav>' +
     '<div class="side-foot">' +
-    (() => { const b = state.binary || {}; const ver = b.exists ? (b.version || '未知版本') : '未安装'; const sub = !b.exists ? '未找到可执行文件' : (b.updated ? '数据目录更新版' : '内置版本') + (b.updated && b.builtin_version ? ' · 可恢复内置 ' + b.builtin_version : ''); return '<div class="side-card">' + ic('cpu') + '<div><div class="t">cloudflared ' + esc(ver) + '</div><div class="s">' + esc(sub) + '</div></div></div>'; })() +
+    (() => { const b = state.binary || {}; const ver = b.exists ? (b.version || '未知版本') : '未安装'; const sub = !b.exists ? '未找到可执行文件' : (b.updated ? '数据目录更新版' + (b.builtin_version ? ' · 可恢复内置 ' + b.builtin_version : '') : '内置版本' + (b.stale_version ? ' · 已忽略旧副本 ' + b.stale_version : '')); return '<div class="side-card">' + ic('cpu') + '<div><div class="t">cloudflared ' + esc(ver) + '</div><div class="s">' + esc(sub) + '</div></div></div>'; })() +
     '<div class="themeseg" role="group" aria-label="外观">' +
     '<button class="' + (state.theme === 'light' ? 'is-on' : '') + '" data-action="theme" data-theme="light">' + ic('sun') + '浅色</button>' +
     '<button class="' + (state.theme === 'dark' ? 'is-on' : '') + '" data-action="theme" data-theme="dark">' + ic('moon') + '深色</button>' +
@@ -646,7 +646,7 @@ function viewTunnels() {
   ].map(([key, label, dot, n]) => '<button class="filter ' + (state.filter === key ? 'is-active' : '') + '" data-action="filter" data-filter="' + key + '" aria-pressed="' + (state.filter === key) + '">' + (dot ? '<span class="dot ' + dot + '"></span>' : '') + label + ' <span class="n">' + n + '</span></button>').join('');
   const body = shown.length
     ? '<div class="tlist">' + shown.map(tunnelCardHtml).join('') + '</div>'
-    : '<div class="empty"><img src="icon.png" alt=""><h3>没有符合条件的隧道</h3><p>' + (list.length ? '换个筛选条件看看，或者新建一条隧道。' : '还没有隧道。可以从一条免费、无需账号的快速隧道开始。') + '</p><button class="btn btn-primary" data-action="new-tunnel">' + ic('plus') + '新建隧道</button></div>';
+    : '<div class="empty"><img src="icon2.png" alt=""><h3>没有符合条件的隧道</h3><p>' + (list.length ? '换个筛选条件看看，或者新建一条隧道。' : '还没有隧道。可以从一条免费、无需账号的快速隧道开始。') + '</p><button class="btn btn-primary" data-action="new-tunnel">' + ic('plus') + '新建隧道</button></div>';
   return '<div class="page-head"><div><div class="eyebrow">工作台</div><h1>隧道</h1><div class="page-sub">管理每条隧道的启停、公网入口与源站健康。状态实时同步，无需手动刷新。</div></div>' +
     '<div class="head-actions"><button class="btn btn-outline btn-sm" data-action="refresh">' + ic('refresh', state.ui.refreshing ? 'spin' : '') + '刷新</button><button class="btn btn-primary btn-sm" data-action="new-tunnel">' + ic('plus') + '新建隧道</button></div></div>' +
     notice +
@@ -824,7 +824,7 @@ function configTabHtml(t) {
 function viewTunnel() {
   const t = findTunnel(state.route.id);
   if (!t) {
-    return '<a class="back" href="#/tunnels">' + ic('arrow-left') + '全部隧道</a><div class="empty"><img src="icon.png" alt=""><h3>找不到这条隧道</h3><p>它可能已被删除。返回列表查看现有隧道。</p><a class="btn btn-primary" href="#/tunnels">返回隧道列表</a></div>';
+    return '<a class="back" href="#/tunnels">' + ic('arrow-left') + '全部隧道</a><div class="empty"><img src="icon2.png" alt=""><h3>找不到这条隧道</h3><p>它可能已被删除。返回列表查看现有隧道。</p><a class="btn btn-primary" href="#/tunnels">返回隧道列表</a></div>';
   }
   const tab = state.route.tab;
   let body = '';
@@ -915,12 +915,13 @@ function settingsCardsHtml() {
   const bin = state.binary || {};
   const binVer = bin.version || (bin.exists ? '未知' : '未找到');
   const binUpdated = !!bin.updated;
+  const binStale = bin.stale_version || '';
   const binSource = !bin.exists ? '未找到可执行文件，请重新安装应用' : (binUpdated ? '数据目录中的更新版本' : '内置（随应用安装）');
   const binPill = !bin.exists ? '<span class="pill pill-err"><span class="pdot"></span>不可用</span>' : (binUpdated ? '<span class="pill pill-warn"><span class="pdot"></span>已更新</span>' : '<span class="pill pill-ok"><span class="pdot"></span>内置版本</span>');
   const card4 = '<section class="scard"><div class="scard-head"><div class="ico-tile is-neutral">' + ic('cpu') + '</div><div><div class="scard-title">cloudflared 程序</div><div class="scard-desc">官方客户端，随应用内置，也可从 GitHub 更新</div></div></div>' +
-    '<div class="frow"><div><div class="flabel">当前版本</div><div class="fhelp">来源：' + esc(binSource) + (binUpdated && bin.builtin_version ? '（内置 ' + esc(bin.builtin_version) + '）' : '') + '</div></div><div class="bin-row"><span class="bin-ver">' + esc(binVer) + '</span>' + binPill + '</div></div>' +
-    '<div class="frow"><div><div class="flabel">可执行文件</div><div class="fhelp">位于数据目录的更新版本会优先于内置版本使用。</div></div><div class="pathbox">' + esc(bin.path || '—') + '</div></div>' +
-    '<div class="frow"><div><div class="flabel">更新与恢复</div><div class="fhelp">更新会从 GitHub Release 下载并校验 SHA-256；恢复内置版本会删除数据目录中的更新副本。</div></div><div class="inline-row"><button class="btn btn-outline btn-sm" data-action="bin-update"' + (state.ui.binBusy ? ' disabled' : '') + '>' + ic('refresh', state.ui.binBusy ? 'spin' : '') + (state.ui.binBusy ? '正在检查…' : '检查更新') + '</button><button class="btn btn-ghost btn-sm" data-action="bin-reset"' + (state.ui.binBusy || !binUpdated ? ' disabled' : '') + '>' + ic('rotate') + '恢复内置版本</button></div></div></section>';
+    '<div class="frow"><div><div class="flabel">当前版本</div><div class="fhelp">来源：' + esc(binSource) + (binUpdated && bin.builtin_version ? '（内置 ' + esc(bin.builtin_version) + '）' : '') + (!binUpdated && binStale ? '；数据目录旧副本 ' + esc(binStale) + ' 已忽略' : '') + '</div></div><div class="bin-row"><span class="bin-ver">' + esc(binVer) + '</span>' + binPill + '</div></div>' +
+    '<div class="frow"><div><div class="flabel">可执行文件</div><div class="fhelp">数据目录中的副本只有版本高于内置版本时才会被使用；较旧副本自动忽略。</div></div><div class="pathbox">' + esc(bin.path || '—') + '</div></div>' +
+    '<div class="frow"><div><div class="flabel">更新与恢复</div><div class="fhelp">更新会从 GitHub Release 下载（官方与多条加速线路并发，取最快可用的一条），校验 ELF 与可运行性后安装；恢复内置版本会删除数据目录中的副本。</div></div><div class="inline-row"><button class="btn btn-outline btn-sm" data-action="bin-update"' + (state.ui.binBusy ? ' disabled' : '') + '>' + ic('refresh', state.ui.binBusy ? 'spin' : '') + (state.ui.binBusy ? '正在检查…' : '检查更新') + '</button><button class="btn btn-ghost btn-sm" data-action="bin-reset"' + (state.ui.binBusy || (!binUpdated && !binStale) ? ' disabled' : '') + '>' + ic('rotate') + (binStale && !binUpdated ? '清理旧副本' : '恢复内置版本') + '</button></div></div></section>';
   return card1 + card2 + card3 + card4;
 }
 function savebarHtml() {
@@ -1373,13 +1374,17 @@ const actions = {
   'bin-reset'() {
     const cur = state.binary.version || '—';
     const builtin = state.binary.builtin_version || '—';
+    const stale = state.binary.stale_version || '';
+    const onlyStale = !!(stale && !state.binary.updated);
     openConfirm({
-      title: '恢复内置版本', confirmLabel: '恢复内置版本',
-      html: '将删除数据目录中更新的 cloudflared 副本，改用应用内置的 <b>' + esc(builtin) + '</b>' + (cur && cur !== builtin ? '（当前使用 <b>' + esc(cur) + '</b>）' : '') + '。正在运行的隧道需要手动重启。',
+      title: onlyStale ? '清理旧副本' : '恢复内置版本', confirmLabel: onlyStale ? '清理旧副本' : '恢复内置版本',
+      html: onlyStale
+        ? '将删除数据目录中已忽略的旧版 cloudflared <b>' + esc(stale) + '</b>，当前使用的是内置 <b>' + esc(builtin) + '</b>，正在运行的隧道不受影响。'
+        : '将删除数据目录中更新的 cloudflared 副本，改用应用内置的 <b>' + esc(builtin) + '</b>' + (cur && cur !== builtin ? '（当前使用 <b>' + esc(cur) + '</b>）' : '') + '。正在运行的隧道需要手动重启。',
       onYes: async () => {
         closeModal();
         state.ui.binBusy = true; rerender();
-        try { await api('binary/reset', { method: 'POST' }); await refreshSnapshot().catch(() => {}); state.ui.binBusy = false; rerender(); toast('已恢复内置版本 ' + builtin); }
+        try { await api('binary/reset', { method: 'POST' }); await refreshSnapshot().catch(() => {}); state.ui.binBusy = false; rerender(); toast(onlyStale ? '已清理旧副本' : '已恢复内置版本 ' + builtin); }
         catch (e) { state.ui.binBusy = false; rerender(); toast(e.message || '恢复失败', 'err'); }
       },
     });

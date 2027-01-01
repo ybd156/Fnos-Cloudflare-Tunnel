@@ -102,7 +102,7 @@ step "Validating payload"
 REQUIRED=(
     manifest ICON.PNG ICON_256.PNG ICON.svg
     config/privilege config/resource app/ui/config
-    app/bin/fncfd app/www/index.html app/www/style.css app/www/app.js app/www/icon.png
+    app/bin/fncfd app/www/index.html app/www/style.css app/www/app.js app/www/icon2.png
 )
 for f in "${REQUIRED[@]}"; do
     [ -f "$ROOT/cloudflared/$f" ] || fail "missing payload file: cloudflared/$f"

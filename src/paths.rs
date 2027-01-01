@@ -6,6 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_BODY_BYTES: usize = 1 << 20;
@@ -44,6 +45,7 @@ pub struct Paths {
     pub lock_file: PathBuf,
     pub tcp_host: String,
     pub tcp_port: u16,
+    active_bin_cache: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn env_or(key: &str, fallback: &str) -> String {
@@ -95,6 +97,7 @@ impl Paths {
             cf_home,
             cf_dir,
             gateway_prefix,
+            active_bin_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -105,7 +108,31 @@ impl Paths {
     }
 
     pub fn active_cf_bin(&self) -> PathBuf {
-        if self.cf_bin_updated.is_file() { self.cf_bin_updated.clone() } else { self.cf_bin.clone() }
+        if let Some(p) = self.active_bin_cache.lock().ok().and_then(|g| g.clone()) { return p; }
+        let chosen = self.resolve_active_cf_bin();
+        if let Ok(mut g) = self.active_bin_cache.lock() { *g = Some(chosen.clone()); }
+        chosen
+    }
+
+    /// Call after installing or removing the data-directory copy.
+    pub fn invalidate_cf_bin_cache(&self) {
+        if let Ok(mut g) = self.active_bin_cache.lock() { *g = None; }
+    }
+
+    /// Prefer the newer of the bundled binary and the data-directory copy.
+    /// The data-directory copy is only used when it is strictly newer and
+    /// runnable; a stale copy left by an older app version must not shadow
+    /// the newer bundled cloudflared.
+    fn resolve_active_cf_bin(&self) -> PathBuf {
+        let updated_ok = self.cf_bin_updated.is_file();
+        let builtin_ok = self.cf_bin.is_file();
+        if !updated_ok { return self.cf_bin.clone(); }
+        if !builtin_ok { return self.cf_bin_updated.clone(); }
+        match (crate::cloudflared::version_of_sync(&self.cf_bin_updated), crate::cloudflared::version_of_sync(&self.cf_bin)) {
+            (Some(u), Some(b)) if crate::cloudflared::version_gt(&u, &b) => self.cf_bin_updated.clone(),
+            (Some(_), None) => self.cf_bin_updated.clone(),
+            _ => self.cf_bin.clone(),
+        }
     }
 
     pub fn tunnel_config(&self, id: &str) -> PathBuf {
@@ -365,6 +392,7 @@ mod tests {
         assert_eq!(p.active_cf_bin(), p.cf_bin);
         fs::create_dir_all(p.pkg_var.join("bin")).unwrap();
         fs::write(&p.cf_bin_updated, b"x").unwrap();
+        p.invalidate_cf_bin_cache();
         assert_eq!(p.active_cf_bin(), p.cf_bin_updated);
         let lock = p.lock_file.clone();
         let g = acquire_lock(&lock).unwrap();
@@ -372,6 +400,30 @@ mod tests {
         drop(g);
         assert!(acquire_lock(&lock).is_ok());
         assert_eq!(random_hex(8).len(), 16);
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn newer_binary_wins_between_bundled_and_data_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmpdir("binpick");
+        let p = Paths::rooted(&d.to_string_lossy());
+        fs::create_dir_all(p.cf_bin.parent().unwrap()).unwrap();
+        fs::create_dir_all(p.cf_bin_updated.parent().unwrap()).unwrap();
+        let script = |path: &Path, ver: &str| {
+            fs::write(path, format!("#!/bin/sh\necho 'cloudflared version {ver} (built 2026-12-01)'\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(&p.cf_bin, "2026.12.2");
+        script(&p.cf_bin_updated, "2026.10.5");
+        p.invalidate_cf_bin_cache();
+        assert_eq!(p.active_cf_bin(), p.cf_bin, "older data-dir copy must not shadow newer bundled binary");
+        script(&p.cf_bin_updated, "2027.1.0");
+        p.invalidate_cf_bin_cache();
+        assert_eq!(p.active_cf_bin(), p.cf_bin_updated, "newer data-dir copy must be preferred");
+        script(&p.cf_bin_updated, "2026.12.2");
+        p.invalidate_cf_bin_cache();
+        assert_eq!(p.active_cf_bin(), p.cf_bin, "equal versions prefer the bundled binary");
         fs::remove_dir_all(&d).ok();
     }
 }

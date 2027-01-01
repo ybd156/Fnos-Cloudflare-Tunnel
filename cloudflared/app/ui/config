@@ -2,7 +2,7 @@
   ".url": {
     "cloudflared.main": {
       "title": "Cloudflare Tunnel",
-      "icon": "images/icon_{0}.png",
+      "icon": "images/icon2_{0}.png",
       "type": "iframe",
       "protocol": "",
       "gatewayPrefix": "/app/cloudflared",

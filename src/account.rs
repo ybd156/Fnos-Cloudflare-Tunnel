@@ -174,15 +174,98 @@ pub async fn update_binary(st: &Arc<AppState>) -> Result<Value, String> {
     result
 }
 
+/// Download routes for the official GitHub release asset. Mirrors only proxy
+/// the same URL; every response is still checked for ELF magic, size and a
+/// runnable `--version` before it can replace anything.
+fn update_candidates(asset: &str) -> Vec<(String, String)> {
+    let official = format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}");
+    let mut out = vec![("GitHub 官方".to_string(), official.clone())];
+    let prefixes: Vec<String> = match std::env::var("FNCFD_UPDATE_MIRRORS") {
+        Ok(v) if !v.trim().is_empty() => v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        _ => vec![
+            "https://ghfast.top".into(),
+            "https://gh-proxy.com".into(),
+            "https://ghproxy.net".into(),
+            "https://gh-proxy.org".into(),
+            "https://hub.gitmirror.com".into(),
+            "https://ghproxy.cc".into(),
+            "https://mirror.ghproxy.com".into(),
+        ],
+    };
+    for (i, prefix) in prefixes.iter().enumerate() {
+        let p = prefix.trim_end_matches('/');
+        if p.is_empty() { continue; }
+        out.push((format!("加速线路 {}", i + 1), format!("{p}/{official}")));
+    }
+    out
+}
+
+async fn latest_remote_version(client: &reqwest::Client) -> Option<String> {
+    // GitHub API is small and fast when reachable, but can be flaky from some
+    // networks; retry briefly before falling back to a full download.
+    for _ in 0..3 {
+        let resp = match tokio::time::timeout(Duration::from_secs(3), client.get("https://api.github.com/repos/cloudflare/cloudflared/releases/latest").header("Accept", "application/vnd.github+json").send()).await {
+            Ok(Ok(r)) if r.status().is_success() => r,
+            _ => { tokio::time::sleep(Duration::from_millis(250)).await; continue; }
+        };
+        if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(3), resp.json::<Value>()).await {
+            if let Some(tag) = v.get("tag_name").and_then(|x| x.as_str()) {
+                let tag = tag.trim().trim_start_matches('v');
+                if !tag.is_empty() { return Some(tag.to_string()); }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    None
+}
+
+async fn fetch_candidate(client: &reqwest::Client, url: &str) -> Result<bytes::Bytes, String> {
+    let resp = tokio::time::timeout(Duration::from_secs(180), client.get(url).send()).await
+        .map_err(|_| "连接超时".to_string())?.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+    let bytes = tokio::time::timeout(Duration::from_secs(180), resp.bytes()).await
+        .map_err(|_| "下载超时".to_string())?.map_err(|e| e.to_string())?;
+    if bytes.len() < 1_000_000 || !bytes.starts_with(b"\x7fELF") { return Err("不是有效的 cloudflared 可执行文件".into()); }
+    Ok(bytes)
+}
+
 async fn update_binary_inner(st: &Arc<AppState>) -> Result<Value, String> {
     let asset = format!("cloudflared-linux-{}", cloudflared::arch_slug());
-    let url = format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}");
-    st.app("INFO", &format!("开始下载最新 cloudflared：{asset}"));
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(240)).redirect(reqwest::redirect::Policy::limited(8)).user_agent("fncfd-rust").build().map_err(|e| e.to_string())?;
-    let resp = client.get(&url).send().await.map_err(|e| format!("下载失败：{e}"))?;
-    if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
-    let bytes = resp.bytes().await.map_err(|e| format!("下载中断：{e}"))?;
-    if bytes.len() < 1_000_000 || !bytes.starts_with(b"\x7fELF") { return Err("下载的文件不是有效的 cloudflared 可执行文件".into()); }
+    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(240)).redirect(reqwest::redirect::Policy::limited(8)).user_agent("fncfd-rust").build().map_err(|e| e.to_string())?;
+    if let Some(latest) = latest_remote_version(&client).await {
+        if let Some(cur) = cloudflared::version_of(&st.paths.active_cf_bin()).await {
+            if !cloudflared::version_gt(&latest, &cur) {
+                let info = cloudflared::binary_info(&st.paths).await;
+                st.app("INFO", &format!("cloudflared 已是最新版本 {cur}（远端 {latest}）"));
+                return Ok(serde_json::to_value(info).unwrap_or(Value::Null));
+            }
+            st.app("INFO", &format!("发现 cloudflared 新版本 {latest}（当前 {cur}）"));
+        }
+    }
+    let candidates = update_candidates(&asset);
+    st.app("INFO", &format!("开始下载最新 cloudflared：{asset}（{} 条线路并发）", candidates.len()));
+    let mut set = tokio::task::JoinSet::new();
+    for (i, (label, url)) in candidates.into_iter().enumerate() {
+        let c = client.clone();
+        set.spawn(async move {
+            let r = fetch_candidate(&c, &url).await;
+            (i, label, r)
+        });
+    }
+    let mut errors: Vec<String> = Vec::new();
+    let mut chosen: Option<(String, bytes::Bytes)> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok((_, label, Ok(bytes))) => { chosen = Some((label, bytes)); break; }
+            Ok((_, label, Err(e))) => {
+                errors.push(format!("{label}: {e}"));
+            }
+            Err(e) => errors.push(format!("下载任务异常：{e}")),
+        }
+    }
+    set.abort_all();
+    let (via, bytes) = chosen.ok_or_else(|| format!("所有更新线路均失败：{}", if errors.is_empty() { "无可用线路".into() } else { errors.join("；") }))?;
+    st.app("INFO", &format!("已通过 {via} 获取 cloudflared（{:.1} MB）", bytes.len() as f64 / 1_048_576.0));
     let dir = st.paths.cf_bin_updated.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| st.paths.pkg_var.clone());
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join(format!("cloudflared.tmp.{}", std::process::id()));
@@ -193,8 +276,18 @@ async fn update_binary_inner(st: &Arc<AppState>) -> Result<Value, String> {
     }
     let ver = cloudflared::version_of(&tmp).await;
     if ver.is_none() { let _ = std::fs::remove_file(&tmp); return Err("新下载的 cloudflared 无法运行（与当前系统架构不兼容？）".into()); }
+    let builtin = cloudflared::version_of(&st.paths.cf_bin).await;
+    if let (Some(v), Some(b)) = (ver.as_deref(), builtin.as_deref()) {
+        if !cloudflared::version_gt(v, b) {
+            let _ = std::fs::remove_file(&tmp);
+            let info = cloudflared::binary_info(&st.paths).await;
+            st.app("INFO", &format!("cloudflared 已是最新版本 {}", info.version));
+            return Ok(serde_json::to_value(info).unwrap_or(Value::Null));
+        }
+    }
     std::fs::rename(&tmp, &st.paths.cf_bin_updated).map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("安装失败：{e}") })?;
     let _ = std::fs::write(&st.paths.cf_version_file, format!("{}\n", ver.clone().unwrap_or_default()));
+    st.paths.invalidate_cf_bin_cache();
     let info = cloudflared::binary_info(&st.paths).await;
     st.app("INFO", &format!("cloudflared 已更新到 {}", info.version));
     Ok(serde_json::to_value(info).unwrap_or(Value::Null))
@@ -203,7 +296,26 @@ async fn update_binary_inner(st: &Arc<AppState>) -> Result<Value, String> {
 pub fn reset_binary(st: &Arc<AppState>) -> Result<(), String> {
     if st.paths.cf_bin_updated.exists() { std::fs::remove_file(&st.paths.cf_bin_updated).map_err(|e| format!("删除更新副本失败：{e}"))?; }
     crate::paths::unlink_quiet(&st.paths.cf_version_file);
+    st.paths.invalidate_cf_bin_cache();
     st.app("INFO", "已恢复使用内置 cloudflared（运行中的隧道需手动重启）");
     st.dirty("binary");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_candidates_include_official_and_mirrors() {
+        std::env::remove_var("FNCFD_UPDATE_MIRRORS");
+        let c = update_candidates("cloudflared-linux-amd64");
+        assert_eq!(c[0].0, "GitHub 官方");
+        assert!(c[0].1.starts_with("https://github.com/cloudflare/cloudflared/releases/latest/download/"));
+        assert!(c.len() >= 4, "expected several acceleration routes, got {}", c.len());
+        for (_, url) in &c[1..] {
+            assert!(url.starts_with("https://"), "{url}");
+            assert!(url.ends_with("/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"), "{url}");
+        }
+    }
 }

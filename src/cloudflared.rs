@@ -11,6 +11,9 @@ pub struct BinaryInfo {
     pub builtin_version: String,
     pub updated: bool,
     pub exists: bool,
+    /// Version of a data-directory copy that exists but is not in use
+    /// (typically older than the bundled binary). Empty when there is none.
+    pub stale_version: String,
 }
 
 pub fn arch_slug() -> &'static str {
@@ -25,7 +28,34 @@ pub async fn version_of(bin: &Path) -> Option<String> {
     if line.is_empty() { return None; }
     // "cloudflared version 2026.12.2 (built ...)" -> 2026.12.2
     let re = regex::Regex::new(r"version\s+([0-9][0-9A-Za-z.\-+]*)").ok()?;
-    Some(re.captures(&line).map(|c| c[1].to_string()).unwrap_or(line))
+    Some(re.captures(&line).map(|c| c[1].to_string()).unwrap_or_else(|| line.clone()))
+}
+
+/// Synchronous variant used while choosing between the bundled binary and a
+/// data-directory copy. The cache in `Paths` keeps this to one call per binary.
+pub fn version_of_sync(bin: &Path) -> Option<String> {
+    if !bin.is_file() { return None; }
+    let out = std::process::Command::new(bin).arg("--version").output().ok()?;
+    if !out.status.success() { return None; }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next().unwrap_or("").trim().to_string();
+    if line.is_empty() { return None; }
+    let re = regex::Regex::new(r"version\s+([0-9][0-9A-Za-z.\-+]*)").ok()?;
+    Some(re.captures(&line).map(|c| c[1].to_string()).unwrap_or_else(|| line.clone()))
+}
+
+/// Numeric dotted-version comparison (`2026.12.2` > `2026.10.5`).
+pub fn version_gt(a: &str, b: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.split('.').map(|s| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect()
+    };
+    let (pa, pb) = (parse(a), parse(b));
+    for i in 0..pa.len().max(pb.len()) {
+        let x = *pa.get(i).unwrap_or(&0);
+        let y = *pb.get(i).unwrap_or(&0);
+        if x != y { return x > y; }
+    }
+    false
 }
 
 pub async fn binary_info(p: &Paths) -> BinaryInfo {
@@ -34,7 +64,10 @@ pub async fn binary_info(p: &Paths) -> BinaryInfo {
     let exists = active.exists();
     let version = version_of(&active).await.unwrap_or_default();
     let builtin_version = version_of(&p.cf_bin).await.unwrap_or_default();
-    BinaryInfo { path: active.to_string_lossy().to_string(), version, builtin_version, updated, exists }
+    let stale_version = if !updated && p.cf_bin_updated.is_file() {
+        version_of(&p.cf_bin_updated).await.unwrap_or_else(|| "未知版本".into())
+    } else { String::new() };
+    BinaryInfo { path: active.to_string_lossy().to_string(), version, builtin_version, updated, exists, stale_version }
 }
 
 /// Global flags shared by every invocation.
@@ -274,5 +307,15 @@ mod tests {
         assert_eq!(version_of(&bin).await.as_deref(), Some("2026.12.2"));
         assert_eq!(version_of(&d.join("missing")).await, None);
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn version_gt_compares_dotted_versions_numerically() {
+        assert!(version_gt("2026.12.2", "2026.10.5"));
+        assert!(version_gt("2027.1.0", "2026.12.2"));
+        assert!(version_gt("2026.12.10", "2026.12.2"));
+        assert!(!version_gt("2026.10.5", "2026.12.2"));
+        assert!(!version_gt("2026.12.2", "2026.12.2"));
+        assert!(!version_gt("2026.12", "2026.12.0"));
     }
 }

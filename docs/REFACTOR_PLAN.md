@@ -114,3 +114,10 @@ src/
 - **fnOS 桌面端空白页**：网关以 `/app/cloudflared`（无尾斜杠）打开时，`index.html` 的相对资源被解析到 `/app/style.css` 与 `/app/app.js` 而 404。现改为 `<base href="%%CF_BASE%%/">` 占位，由服务端按请求实际前缀注入（裸端口注入 `/`），并修正前缀边界匹配（`/app/cloudflared2` 不再误剥离）。
 - **桌面窗口旧图标**：`cloudflared/app/ui/images/icon_64.png` 与 `icon_256.png` 仍是 1.4.x 橙色旧图标，已同步为「双环」新图标。
 - 新增 3 个回归测试（`http::tests`），单元测试共 30 个。
+
+## 12. 2.0.3 修复记录
+
+- **旧版 cloudflared 抢跑**：`Paths::active_cf_bin` 改为比较内置与数据目录副本的版本，仅当副本严格更新时才使用；旧副本在设置页标为「已忽略旧副本」并可一键清理。新增 `version_of_sync` / `version_gt` 与缓存失效。
+- **更新下载多线路加速**：先通过 GitHub API 查询最新版本，已是最新时约 1 秒返回、不再重复下载约 39MB；需要更新时 `account::update_candidates` 并发请求 GitHub 官方与 ghfast.top、gh-proxy.com、ghproxy.net、gh-proxy.org、hub.gitmirror.com、ghproxy.cc、mirror.ghproxy.com，最先通过 ELF/大小校验的线路胜出；`FNCFD_UPDATE_MIRRORS` 可覆盖线路列表；下载版本不高于内置时不安装。
+- **桌面与浏览器图标缓存**：`ui/images/icon2_{64,256}.png`、`ui/config` 引用与 `www/icon2.png` favicon 改名，旧缓存路径不再命中旧橙色图标。
+- 单元测试增至 33 个。
