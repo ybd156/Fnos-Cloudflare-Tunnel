@@ -122,5 +122,10 @@ if [ -z "$FNPACK_BIN" ]; then
     FNPACK_BIN="$(command -v fnpack || true)"
 fi
 [ -n "$FNPACK_BIN" ] && [ -x "$FNPACK_BIN" ] || fail "fnpack not found; install it or set FNPACK=/path/to/fnpack (see https://developer.fnnas.com/docs/cli/fnpack)"
+# fnpack writes <app>.fpk into the current working directory (not next to -d).
+# Collect it under dist/ so the CI and release steps have one stable location.
+rm -f "$ROOT/cloudflared.fpk"
 "$FNPACK_BIN" build -d "$ROOT/cloudflared"
-ls -lh "$ROOT/dist"/*.fpk 2>/dev/null || true
+mkdir -p "$ROOT/dist"
+mv -f "$ROOT/cloudflared.fpk" "$ROOT/dist/cloudflared.fpk"
+ls -lh "$ROOT/dist"/*.fpk
