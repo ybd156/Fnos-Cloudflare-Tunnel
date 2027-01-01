@@ -66,6 +66,7 @@ pub struct AppState {
     pub started_at: String,
     pub account: Mutex<AccountState>,
     pub binary_busy: AtomicBool,
+    pub app_update_busy: AtomicBool,
     pub version: String,
 }
 
@@ -78,6 +79,7 @@ impl AppState {
         let st = Arc::new(AppState {
             paths, cfg: Mutex::new(cfg), runtimes: Mutex::new(HashMap::new()), rings: Mutex::new(HashMap::new()),
             app_log, tx, started_at: crate::paths::now_iso(), account: Mutex::new(AccountState::default()),
+            app_update_busy: AtomicBool::new(false),
             binary_busy: AtomicBool::new(false), version: crate::VERSION.to_string(),
         });
         if let Some(w) = warn { st.app("WARN", &w); }

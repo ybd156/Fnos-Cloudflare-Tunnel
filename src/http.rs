@@ -5,7 +5,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Frame, Incoming};
-use hyper::header::{ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use hyper::header::{ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -179,6 +179,7 @@ async fn route(st: &Arc<AppState>, method: &Method, segs: &[&str], query: &str, 
             snap["rust"] = serde_json::json!(true);
             snap["binaryBusy"] = serde_json::json!(st.binary_busy.load(std::sync::atomic::Ordering::SeqCst));
             snap["gatewayPrefix"] = serde_json::json!(st.paths.gateway_prefix);
+            snap["appUpdateBusy"] = serde_json::json!(st.app_update_busy.load(std::sync::atomic::Ordering::SeqCst));
             Ok(ok(snap))
         }
         (&Method::GET, ["meta"]) => {
@@ -228,6 +229,15 @@ async fn route(st: &Arc<AppState>, method: &Method, segs: &[&str], query: &str, 
         (&Method::GET, ["binary"]) => { let bin = crate::cloudflared::binary_info(&st.paths).await; Ok(ok(serde_json::to_value(bin).unwrap_or_default())) }
         (&Method::POST, ["binary", "update"]) => crate::account::update_binary(st).await.map(ok).map_err(|e| err(StatusCode::BAD_GATEWAY, e)),
         (&Method::POST, ["binary", "reset"]) => crate::account::reset_binary(st).map(|_| ok(serde_json::json!({"ok": true}))).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e)),
+        (&Method::GET, ["app", "update"]) => crate::appupdate::check().await.map(ok).map_err(|e| err(StatusCode::BAD_GATEWAY, e)),
+        (&Method::POST, ["app", "download"]) => crate::appupdate::download(st).await.map(ok).map_err(|e| err(StatusCode::BAD_GATEWAY, e)),
+        (&Method::GET, ["app", "package"]) => {
+            let (name, bytes) = crate::appupdate::latest_package(&st.paths).map_err(|e| err(StatusCode::NOT_FOUND, e))?;
+            let mut r = full(StatusCode::OK, "application/octet-stream", bytes);
+            if let Ok(v) = format!("attachment; filename=\"{name}\"").parse() { r.headers_mut().insert(CONTENT_DISPOSITION, v); }
+            r.headers_mut().insert(CACHE_CONTROL, "no-store".parse().unwrap());
+            Ok(r)
+        }
         _ => Err(err(StatusCode::NOT_FOUND, "接口不存在")),
     }
 }

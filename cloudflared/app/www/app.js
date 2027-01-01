@@ -167,6 +167,7 @@ const state = {
   settings: { ...DEFAULT_SETTINGS },
   savedSettings: { ...DEFAULT_SETTINGS },
   binary: { path: '', version: '', builtin_version: '', updated: false, exists: false, stale_version: '' },
+  appUpdate: { checking: false, downloading: false, info: null, downloaded: null, error: '' },
   server: { version: '', startedAt: '', uptimeSec: 0, rust: false, gatewayPrefix: '' },
   logView: { tunnel: { filter: 'all', q: '', paused: false, linenos: true }, app: { filter: 'all', q: '', paused: false, linenos: true } },
   ui: { modal: null, menu: null, toast: null, probing: false, dnsBusy: false, binBusy: false, refreshing: false, saving: false, accountBusy: false, connected: true },
@@ -922,7 +923,31 @@ function settingsCardsHtml() {
     '<div class="frow"><div><div class="flabel">当前版本</div><div class="fhelp">来源：' + esc(binSource) + (binUpdated && bin.builtin_version ? '（内置 ' + esc(bin.builtin_version) + '）' : '') + (!binUpdated && binStale ? '；数据目录旧副本 ' + esc(binStale) + ' 已忽略' : '') + '</div></div><div class="bin-row"><span class="bin-ver">' + esc(binVer) + '</span>' + binPill + '</div></div>' +
     '<div class="frow"><div><div class="flabel">可执行文件</div><div class="fhelp">数据目录中的副本只有版本高于内置版本时才会被使用；较旧副本自动忽略。</div></div><div class="pathbox">' + esc(bin.path || '—') + '</div></div>' +
     '<div class="frow"><div><div class="flabel">更新与恢复</div><div class="fhelp">更新会从 GitHub Release 下载（官方与多条加速线路并发，取最快可用的一条），校验 ELF 与可运行性后安装；恢复内置版本会删除数据目录中的副本。</div></div><div class="inline-row"><button class="btn btn-outline btn-sm" data-action="bin-update"' + (state.ui.binBusy ? ' disabled' : '') + '>' + ic('refresh', state.ui.binBusy ? 'spin' : '') + (state.ui.binBusy ? '正在检查…' : '检查更新') + '</button><button class="btn btn-ghost btn-sm" data-action="bin-reset"' + (state.ui.binBusy || (!binUpdated && !binStale) ? ' disabled' : '') + '>' + ic('rotate') + (binStale && !binUpdated ? '清理旧副本' : '恢复内置版本') + '</button></div></div></section>';
-  return card1 + card2 + card3 + card4;
+  const au = state.appUpdate || {};
+  const aui = au.info;
+  const aud = au.downloaded;
+  const auBusy = !!(au.checking || au.downloading);
+  let auPill = '<span class="pill"><span class="pdot"></span>未检查</span>';
+  if (au.error && !aui) auPill = '<span class="pill pill-err"><span class="pdot"></span>检查失败</span>';
+  else if (aui) auPill = aui.hasUpdate ? '<span class="pill pill-warn"><span class="pdot"></span>有新版本</span>' : '<span class="pill pill-ok"><span class="pdot"></span>已是最新</span>';
+  let auDetail = '<div class="fhelp">当前运行 <b>' + esc(state.server.version || '—') + '</b>，点击「检查新版本」查询 GitHub 最新 Release。</div>';
+  if (au.error) auDetail += '<div class="fhelp" style="color:var(--err);margin-top:4px">' + esc(au.error) + '</div>';
+  if (aui) {
+    auDetail = '<div class="fhelp">最新版本 ' + esc(aui.latest || '—') + (aui.publishedAt ? ' · 发布于 ' + esc(aui.publishedAt.slice(0, 10)) : '') + '；' + (aui.hasUpdate ? '可下载安装包后到飞牛应用中心手动安装，配置与隧道会保留。' : '当前运行版本已是最新。') + '</div>';
+    if (aui.hasUpdate && aui.notes) auDetail += '<div class="fhelp" style="white-space:pre-wrap;max-height:110px;overflow:auto;margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border)">' + esc(aui.notes) + '</div>';
+    if (aui.hasUpdate && !aui.canDownload) auDetail += '<div class="fhelp" style="color:var(--warn);margin-top:4px">该 Release 没有附带 fpk 安装包，请前往发布页手动下载。</div>';
+  }
+  let auActions = '<button class="btn btn-outline btn-sm" data-action="app-check"' + (auBusy ? ' disabled' : '') + '>' + ic('refresh', au.checking ? 'spin' : '') + (au.checking ? '正在检查…' : '检查新版本') + '</button>';
+  if (aui && aui.hasUpdate && aui.canDownload) auActions += '<button class="btn btn-primary btn-sm" data-action="app-download"' + (auBusy ? ' disabled' : '') + '>' + ic('download', au.downloading ? 'spin' : '') + (au.downloading ? '正在下载…' : '下载安装包') + '</button>';
+  if (aui && aui.url) auActions += '<a class="btn btn-ghost btn-sm" href="' + esc(aui.url) + '" target="_blank" rel="noopener">' + ic('external') + '发布页</a>';
+  if (aud && aud.name) {
+    auDetail += '<div class="fhelp" style="margin-top:8px">安装包已保存到：</div><div class="pathbox" style="margin-top:4px">' + esc(aud.path || '') + '</div>' +
+      '<div class="fhelp" style="margin-top:6px">打开飞牛应用中心 → 应用安装（手动安装）→ 选择上面的 fpk 覆盖安装；也可以 <a href="' + esc(apiUrl('app/package')) + '" download="' + esc(aud.name) + '">下载到本机</a>。</div>';
+  }
+  const card5 = '<section class="scard"><div class="scard-head"><div class="ico-tile">' + ic('cloud') + '</div><div><div class="scard-title">应用更新</div><div class="scard-desc">检查 GitHub 最新版本，下载 fpk 后在飞牛应用中心手动安装</div></div><div style="margin-left:auto">' + auPill + '</div></div>' +
+    '<div class="frow"><div style="flex:1"><div class="flabel">应用版本</div>' + auDetail + '</div></div>' +
+    '<div class="frow"><div><div class="flabel">更新操作</div><div class="fhelp">下载走官方与多条加速线路并发，校验 gzip 头与文件大小；飞牛不支持第三方应用在应用内直接升级，需手动安装新包。</div></div><div class="inline-row" style="flex-wrap:wrap;justify-content:flex-end">' + auActions + '</div></div></section>';
+  return card5 + card1 + card2 + card3 + card4;
 }
 function savebarHtml() {
   const busy = !!state.ui.saving;
@@ -1387,6 +1412,33 @@ const actions = {
         try { await api('binary/reset', { method: 'POST' }); await refreshSnapshot().catch(() => {}); state.ui.binBusy = false; rerender(); toast(onlyStale ? '已清理旧副本' : '已恢复内置版本 ' + builtin); }
         catch (e) { state.ui.binBusy = false; rerender(); toast(e.message || '恢复失败', 'err'); }
       },
+    });
+  },
+  'app-check'() {
+    const au = state.appUpdate;
+    if (au.checking || au.downloading) return;
+    au.checking = true; au.error = ''; render();
+    api('app/update').then((info) => {
+      au.checking = false; au.info = info; au.downloaded = null;
+      rerender();
+      toast(info.hasUpdate ? '发现新版本 ' + (info.latest || '') : '当前已是最新版本 ' + (info.current || ''), info.hasUpdate ? 'ok' : 'ok');
+    }).catch((e) => {
+      au.checking = false; au.error = e.message || '检查更新失败'; rerender();
+      toast(au.error, 'err');
+    });
+  },
+  'app-download'() {
+    const au = state.appUpdate;
+    if (au.checking || au.downloading) return;
+    au.downloading = true; au.error = ''; render();
+    api('app/download', { method: 'POST' }).then((r) => {
+      au.downloading = false;
+      if (r && r.upToDate) { toast('当前已是最新版本 ' + (r.current || '')); }
+      else { au.downloaded = r; toast('安装包已下载：' + ((r && r.name) || '')); }
+      rerender();
+    }).catch((e) => {
+      au.downloading = false; au.error = e.message || '下载安装包失败'; rerender();
+      toast(au.error, 'err');
     });
   },
   netcheck() {

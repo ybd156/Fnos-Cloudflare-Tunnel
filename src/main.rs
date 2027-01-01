@@ -1,5 +1,6 @@
 //! fncfd — Cloudflare Tunnel for fnOS, Rust runtime.
 mod account;
+mod appupdate;
 mod cloudflared;
 mod config;
 mod dns;
