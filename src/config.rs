@@ -1,0 +1,202 @@
+//! Persisted configuration (config.json) — the on-disk schema is shared with
+//! the previous Go implementation and must stay compatible.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+fn d_true() -> bool { true }
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub protocol: String,
+    #[serde(rename = "edgeIpVersion")]
+    pub edge_ip_version: String,
+    pub region: String,
+    #[serde(rename = "logLevel")]
+    pub log_level: String,
+    #[serde(rename = "metricsPort")]
+    pub metrics_port: i64,
+    #[serde(rename = "extraArgs")]
+    pub extra_args: String,
+    #[serde(rename = "autoStart")]
+    pub auto_start: bool,
+    #[serde(rename = "autoRestart")]
+    pub auto_restart: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { protocol: "auto".into(), edge_ip_version: String::new(), region: String::new(), log_level: "info".into(), metrics_port: 0, extra_args: String::new(), auto_start: true, auto_restart: true }
+    }
+}
+impl Settings {
+    pub fn normalize(&mut self) {
+        if !matches!(self.protocol.as_str(), "auto" | "http2" | "quic") { self.protocol = "auto".into(); }
+        if !matches!(self.edge_ip_version.as_str(), "" | "4" | "6") { self.edge_ip_version.clear(); }
+        if !matches!(self.log_level.as_str(), "debug" | "info" | "warn" | "error") { self.log_level = "info".into(); }
+        if self.metrics_port < 0 || self.metrics_port > 65535 { self.metrics_port = 0; }
+        self.region = self.region.trim().chars().take(64).collect();
+        self.extra_args = self.extra_args.trim().chars().take(512).collect();
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Ingress {
+    pub hostname: String,
+    pub path: String,
+    pub service: String,
+    #[serde(rename = "noTLSVerify")]
+    pub no_tls_verify: bool,
+    #[serde(rename = "originServerName")]
+    pub origin_server_name: String,
+    #[serde(rename = "httpHostHeader")]
+    pub http_host_header: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Tunnel {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub enabled: bool,
+    #[serde(rename = "autoStart")]
+    pub auto_start: bool,
+    #[serde(rename = "autoDns")]
+    pub auto_dns: bool,
+    pub token: String,
+    pub target: String,
+    #[serde(rename = "quickHostname")]
+    pub quick_hostname: String,
+    #[serde(rename = "tunnelName")]
+    pub tunnel_name: String,
+    #[serde(rename = "tunnelId")]
+    pub tunnel_id: String,
+    #[serde(rename = "credentialsFile")]
+    pub credentials_file: String,
+    #[serde(rename = "configFile")]
+    pub config_file: String,
+    pub ingress: Vec<Ingress>,
+    #[serde(rename = "catchAll")]
+    pub catch_all: String,
+    #[serde(rename = "extraArgs")]
+    pub extra_args: String,
+    pub note: String,
+}
+impl Default for Tunnel {
+    fn default() -> Self {
+        Tunnel { id: String::new(), name: String::new(), kind: "token".into(), enabled: true, auto_start: true, auto_dns: true, token: String::new(), target: String::new(), quick_hostname: String::new(), tunnel_name: String::new(), tunnel_id: String::new(), credentials_file: String::new(), config_file: String::new(), ingress: Vec::new(), catch_all: "http_status:404".into(), extra_args: String::new(), note: String::new() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Config {
+    pub version: i64,
+    pub settings: Settings,
+    pub tunnels: Vec<Tunnel>,
+}
+impl Default for Config {
+    fn default() -> Self { Config { version: 1, settings: Settings::default(), tunnels: Vec::new() } }
+}
+
+pub fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+pub fn new_id() -> String { format!("t_{}", crate::paths::random_hex(6)) }
+pub fn valid_tunnel_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+}
+pub fn mask_secret(secret: &str) -> String {
+    if secret.is_empty() { return String::new(); }
+    let r: Vec<char> = secret.chars().collect();
+    if r.len() <= 12 { return "••••••••".into(); }
+    let head: String = r[..6].iter().collect();
+    let tail: String = r[r.len() - 4..].iter().collect();
+    format!("{head}…{tail}")
+}
+
+impl Tunnel {
+    pub fn normalize(&mut self) {
+        if !safe_id(&self.id) { self.id = new_id(); }
+        if !matches!(self.kind.as_str(), "token" | "quick" | "local" | "config") { self.kind = "token".into(); }
+        self.name = self.name.trim().chars().take(80).collect();
+        if self.name.is_empty() { self.name = "tunnel".into(); }
+        if self.catch_all.trim().is_empty() { self.catch_all = "http_status:404".into(); }
+        self.token = self.token.trim().to_string();
+        self.target = self.target.trim().to_string();
+        self.tunnel_name = self.tunnel_name.trim().to_string();
+        self.tunnel_id = self.tunnel_id.trim().to_lowercase();
+        self.note = self.note.trim().chars().take(200).collect();
+        self.extra_args = self.extra_args.trim().chars().take(512).collect();
+        for r in &mut self.ingress {
+            r.hostname = r.hostname.trim().to_lowercase();
+            r.service = r.service.trim().to_string();
+            r.path = r.path.trim().to_string();
+        }
+        self.ingress.retain(|r| !r.hostname.is_empty() || !r.service.is_empty());
+    }
+    /// cloudflared needs at least one ingress rule; an empty list is fine for
+    /// token/quick tunnels where routing comes from the cloud.
+    pub fn effective_ingress(&self) -> Vec<Ingress> {
+        if matches!(self.kind.as_str(), "local" | "config") {
+            if self.ingress.is_empty() { return vec![Ingress { service: "http_status:404".into(), ..Default::default() }]; }
+            let mut v = self.ingress.clone();
+            let last = v.last().unwrap();
+            if !last.hostname.is_empty() { v.push(Ingress { service: self.catch_all.clone(), ..Default::default() }); }
+            v
+        } else { Vec::new() }
+    }
+}
+
+pub fn load(path: &Path) -> (Config, Option<String>) {
+    let raw = match std::fs::read(path) { Ok(r) => r, Err(_) => return (Config::default(), None) };
+    match serde_json::from_slice::<Config>(&raw) {
+        Ok(mut c) => { c.settings.normalize(); for t in &mut c.tunnels { t.normalize(); } (c, None) }
+        Err(e) => {
+            // Keep the unreadable file for the operator instead of overwriting it.
+            let bak = path.with_extension(format!("json.corrupt-{}", crate::paths::now_ms()));
+            let _ = std::fs::rename(path, &bak);
+            (Config::default(), Some(format!("config.json 无法解析（{e}），已另存为 {} 并重置为默认配置", bak.display())))
+        }
+    }
+}
+
+pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
+    let mut data = serde_json::to_vec_pretty(cfg).map_err(std::io::Error::other)?;
+    data.push(b'\n');
+    crate::paths::atomic_write(path, &data, 0o600)
+}
+
+/// Merge wizard_* environment variables into config.json without touching
+/// tunnels, tokens or unknown top-level keys.
+pub fn apply_wizard_settings(path: &Path) -> Result<(), String> {
+    let mut root: serde_json::Map<String, serde_json::Value> = std::fs::read(path).ok()
+        .and_then(|r| serde_json::from_slice(&r).ok()).unwrap_or_default();
+    let mut settings: serde_json::Map<String, serde_json::Value> = root.get("settings").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let set_bool = |settings: &mut serde_json::Map<String, serde_json::Value>, env_name: &str, key: &str| {
+        match env(env_name).trim().to_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => { settings.insert(key.into(), serde_json::Value::Bool(true)); }
+            "false" | "0" | "no" | "off" => { settings.insert(key.into(), serde_json::Value::Bool(false)); }
+            _ => {}
+        }
+    };
+    let set_enum = |settings: &mut serde_json::Map<String, serde_json::Value>, env_name: &str, key: &str, allowed: &[&str]| {
+        let v = env(env_name).trim().to_string();
+        if !v.is_empty() && allowed.contains(&v.as_str()) { settings.insert(key.into(), serde_json::Value::String(v)); }
+    };
+    set_bool(&mut settings, "wizard_auto_start", "autoStart");
+    set_bool(&mut settings, "wizard_auto_restart", "autoRestart");
+    set_enum(&mut settings, "wizard_log_level", "logLevel", &["debug", "info", "warn", "error"]);
+    set_enum(&mut settings, "wizard_protocol", "protocol", &["auto", "quic", "http2"]);
+    root.insert("settings".into(), serde_json::Value::Object(settings));
+    root.entry("version".to_string()).or_insert(serde_json::Value::from(1));
+    let mut data = serde_json::to_vec_pretty(&serde_json::Value::Object(root)).map_err(|e| e.to_string())?;
+    data.push(b'\n');
+    crate::paths::atomic_write(path, &data, 0o600).map_err(|e| e.to_string())
+}
+
+pub fn env_map() -> BTreeMap<String, String> { std::env::vars().collect() }

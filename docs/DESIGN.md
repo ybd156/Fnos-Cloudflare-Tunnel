@@ -1,3 +1,5 @@
+> **历史文档**：以下为 1.x（Node → Go）时代的缺陷记录与不变量，保留作排查参考；2.0 Rust 重构后的架构与约束以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`REFACTOR_PLAN.md`](REFACTOR_PLAN.md) 与根目录 `AGENTS.md` 为准。
+
 # Cloudflare Tunnel for fnOS — 设计说明
 
 本文记录应用的运行形态、关键不变量，以及历代版本修掉的缺陷，供后续维护参考。

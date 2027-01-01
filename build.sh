@@ -1,53 +1,126 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
-# Build the Cloudflare Tunnel .fpk package for fnOS.
+# Build the Cloudflare Tunnel .fpk package for fnOS (Rust runtime).
 #
-#   ./build.sh              regenerate icons, validate, then pack
-#   ./build.sh --no-icons   skip icon regeneration
-#   ./build.sh --no-pack    run every check, stop before fnpack
+#   ./build.sh                 release build + validations, then pack with fnpack
+#   ./build.sh --no-pack       stop after validations (no fnpack needed)
+#   ./build.sh --debug         faster unoptimised build (development)
+#   ./build.sh --skip-fetch    do not download cloudflared when it is absent
 #
-# This is a thin wrapper. The pipeline itself -- fetch the pinned cloudflared,
-# cross-compile the service binary, icons, permission normalisation, the lints,
-# fnpack, archive normalisation, artefact verification -- lives in tools/build
-# (Go), so it exists once instead of once per host.
-#
-# Requires Go >= 1.22 and, for the packing step, the official `fnpack` utility
-# (https://developer.fnnas.com/docs/cli/fnpack). Set FNPACK when it is not on
-# PATH; tools/build resolves it.
+# Requirements: Rust toolchain (cargo/rustc). For packing: the official `fnpack`
+# utility (https://developer.fnnas.com/docs/cli/fnpack), or set FNPACK=/path/to/fnpack.
+# `node` is optional and only used for `node --check` on the frontend bundle.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-# ------------------------------------------------------------------- locate Go
-# PATH wins. The checkout's local toolchain is the fallback, so a working tree
-# with .toolchain/ builds without touching the shell profile.
-GO_BIN="${GO:-}"
-if [ -z "${GO_BIN}" ]; then
-    if command -v go >/dev/null 2>&1; then
-        GO_BIN="$(command -v go)"
-    elif [ -x "${ROOT}/.toolchain/go/bin/go" ]; then
-        GO_BIN="${ROOT}/.toolchain/go/bin/go"
+NO_PACK=0
+SKIP_FETCH=0
+PROFILE=release
+for arg in "$@"; do
+    case "$arg" in
+        --no-pack) NO_PACK=1 ;;
+        --skip-fetch) SKIP_FETCH=1 ;;
+        --debug) PROFILE=debug ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        *) echo "ERROR: unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+step() { printf '\n\033[1;36m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
+fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ------------------------------------------------------------- locate cargo
+CARGO_BIN="${CARGO:-}"
+if [ -z "$CARGO_BIN" ]; then
+    if command -v cargo >/dev/null 2>&1; then
+        CARGO_BIN="$(command -v cargo)"
+    elif [ -x "$ROOT/.toolchain/rust/bin/cargo" ]; then
+        CARGO_BIN="$ROOT/.toolchain/rust/bin/cargo"
     else
-        echo "ERROR: go not found in PATH (install Go >= 1.22 or set GO=/path/to/go)" >&2
-        exit 1
+        fail "cargo not found in PATH (install Rust >= 1.80 or set CARGO=/path/to/cargo)"
     fi
 fi
-if [ ! -x "${GO_BIN}" ]; then
-    echo "ERROR: not an executable: ${GO_BIN}" >&2
-    exit 1
+[ -x "$CARGO_BIN" ] || fail "not executable: $CARGO_BIN"
+
+# --------------------------------------------------- pinned cloudflared
+CF_VERSION="2026.12.2"
+CF_ASSET="cloudflared-linux-amd64"
+CF_SHA256="758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
+CF_DEST="$ROOT/cloudflared/app/bin/cloudflared"
+
+step "Building fncfd ($PROFILE)"
+if [ "$PROFILE" = "release" ]; then
+    "$CARGO_BIN" build --release --locked
+    BUILT="$ROOT/target/release/fncfd"
+else
+    "$CARGO_BIN" build --locked
+    BUILT="$ROOT/target/debug/fncfd"
+fi
+[ -x "$BUILT" ] || fail "build did not produce $BUILT"
+
+step "Installing service binary into payload"
+mkdir -p "$ROOT/cloudflared/app/bin"
+install -m 0755 "$BUILT" "$ROOT/cloudflared/app/bin/fncfd"
+"$ROOT/cloudflared/app/bin/fncfd" --version || fail "fncfd --version failed"
+
+step "Validating frontend syntax"
+if command -v node >/dev/null 2>&1; then
+    node --check "$ROOT/cloudflared/app/www/app.js"
+    echo "app.js: syntax OK"
+else
+    echo "node not found; skipping syntax check"
 fi
 
-# `go run` needs a writable cache. Keep it inside the checkout when the local
-# toolchain layout is present, so a build does not scatter files through $HOME.
-if [ -d "${ROOT}/.toolchain" ]; then
-    export GOCACHE="${GOCACHE:-${ROOT}/.toolchain/cache}"
-    export GOMODCACHE="${GOMODCACHE:-${ROOT}/.toolchain/mod}"
-    export GOTMPDIR="${GOTMPDIR:-${ROOT}/.toolchain/tmp}"
-    mkdir -p "${GOCACHE}" "${GOMODCACHE}" "${GOTMPDIR}"
+step "Checking bundled cloudflared"
+if [ ! -x "$CF_DEST" ]; then
+    if [ "$SKIP_FETCH" = "1" ]; then
+        echo "WARN: $CF_DEST missing and --skip-fetch was given; package would not include cloudflared"
+    else
+        URL="https://github.com/cloudflare/cloudflared/releases/download/${CF_VERSION}/${CF_ASSET}"
+        echo "downloading cloudflared ${CF_VERSION} ..."
+        TMP="$(mktemp "$ROOT/cloudflared/app/bin/.cloudflared.XXXXXX")"
+        trap 'rm -f "$TMP"' EXIT
+        curl -fL --retry 3 --connect-timeout 20 -o "$TMP" "$URL" || fail "download failed: $URL"
+        GOT="$(sha256sum "$TMP" | awk '{print $1}')"
+        [ "$GOT" = "$CF_SHA256" ] || fail "sha256 mismatch for cloudflared: got $GOT, expected $CF_SHA256"
+        chmod 0755 "$TMP"
+        mv -f "$TMP" "$CF_DEST"
+        trap - EXIT
+    fi
+else
+    GOT="$(sha256sum "$CF_DEST" | awk '{print $1}')"
+    if [ "$GOT" != "$CF_SHA256" ]; then
+        echo "WARN: bundled cloudflared sha256 differs from pin ($GOT)"
+    else
+        echo "cloudflared: pinned ${CF_VERSION} verified"
+    fi
 fi
 
-# tools/build shells out to `go` by name when it compiles the service binary.
-export PATH="$(dirname "${GO_BIN}"):${PATH}"
+step "Validating payload"
+REQUIRED=(
+    manifest ICON.PNG ICON_256.PNG ICON.svg
+    config/privilege config/resource app/ui/config
+    app/bin/fncfd app/www/index.html app/www/style.css app/www/app.js app/www/icon.png
+)
+for f in "${REQUIRED[@]}"; do
+    [ -f "$ROOT/cloudflared/$f" ] || fail "missing payload file: cloudflared/$f"
+done
+grep -q '^version = 2\.0\.0$' "$ROOT/cloudflared/manifest" || fail "manifest version is not 2.0.0"
+echo "payload: ${#REQUIRED[@]} required files present"
 
-exec "${GO_BIN}" run ./tools/build "$@"
+if [ "$NO_PACK" = "1" ]; then
+    step "Skipping fnpack (--no-pack)"
+    exit 0
+fi
+
+step "Packing with fnpack"
+[ -f "$CF_DEST" ] || fail "cannot pack: cloudflared binary is missing"
+FNPACK_BIN="${FNPACK:-}"
+if [ -z "$FNPACK_BIN" ]; then
+    FNPACK_BIN="$(command -v fnpack || true)"
+fi
+[ -n "$FNPACK_BIN" ] && [ -x "$FNPACK_BIN" ] || fail "fnpack not found; install it or set FNPACK=/path/to/fnpack (see https://developer.fnnas.com/docs/cli/fnpack)"
+"$FNPACK_BIN" build -d "$ROOT/cloudflared"
+ls -lh "$ROOT/dist"/*.fpk 2>/dev/null || true
