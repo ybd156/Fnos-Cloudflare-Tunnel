@@ -107,7 +107,10 @@ REQUIRED=(
 for f in "${REQUIRED[@]}"; do
     [ -f "$ROOT/cloudflared/$f" ] || fail "missing payload file: cloudflared/$f"
 done
-grep -q '^version = 2\.0\.0$' "$ROOT/cloudflared/manifest" || fail "manifest version is not 2.0.0"
+MANIFEST_VERSION="$(sed -n 's/^version = //p' "$ROOT/cloudflared/manifest" | head -n1)"
+echo "$MANIFEST_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "manifest version is invalid: ${MANIFEST_VERSION:-<empty>}"
+CARGO_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -n1)"
+[ "$MANIFEST_VERSION" = "$CARGO_VERSION" ] || fail "manifest version ($MANIFEST_VERSION) != Cargo.toml version ($CARGO_VERSION)"
 echo "payload: ${#REQUIRED[@]} required files present"
 
 if [ "$NO_PACK" = "1" ]; then
