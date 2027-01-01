@@ -1,10 +1,7 @@
 //! Persisted configuration (config.json) — the on-disk schema is shared with
 //! the previous Go implementation and must stay compatible.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::Path;
-
-fn d_true() -> bool { true }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -199,4 +196,113 @@ pub fn apply_wizard_settings(path: &Path) -> Result<(), String> {
     crate::paths::atomic_write(path, &data, 0o600).map_err(|e| e.to_string())
 }
 
-pub fn env_map() -> BTreeMap<String, String> { std::env::vars().collect() }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn tmpdir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("fncfd-config-{tag}-{}-{}", std::process::id(), crate::paths::now_ms()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn settings_normalize_clamps_invalid_values() {
+        let mut s = Settings { protocol: "h3".into(), edge_ip_version: "9".into(), region: "  hkg  ".into(), log_level: "trace".into(), metrics_port: 70000, extra_args: "  --x  ".into(), auto_start: false, auto_restart: false };
+        s.normalize();
+        assert_eq!(s.protocol, "auto");
+        assert_eq!(s.edge_ip_version, "");
+        assert_eq!(s.log_level, "info");
+        assert_eq!(s.metrics_port, 0);
+        assert_eq!(s.region, "hkg");
+        assert_eq!(s.extra_args, "--x");
+        assert!(!s.auto_start && !s.auto_restart);
+        let mut s2 = Settings { protocol: "quic".into(), edge_ip_version: "6".into(), log_level: "debug".into(), metrics_port: 20241, ..Settings::default() };
+        s2.normalize();
+        assert_eq!(s2.protocol, "quic");
+        assert_eq!(s2.edge_ip_version, "6");
+        assert_eq!(s2.log_level, "debug");
+        assert_eq!(s2.metrics_port, 20241);
+    }
+
+    #[test]
+    fn mask_secret_hides_token_body() {
+        assert_eq!(mask_secret(""), "");
+        assert_eq!(mask_secret("short"), "••••••••");
+        assert_eq!(mask_secret("eyJhIjoiYWJjZGVmZ2hpams"), "eyJhIj…pams");
+        assert!(!mask_secret("0123456789abcdef").contains("6789"));
+    }
+
+    #[test]
+    fn tunnel_normalize_and_effective_ingress() {
+        let mut t = Tunnel { id: "bad id!".into(), name: "  ".into(), kind: "weird".into(), token: "  abc  ".into(), tunnel_id: "ABC-DEF".into(), ..Tunnel::default() };
+        t.normalize();
+        assert!(safe_id(&t.id));
+        assert_eq!(t.name, "tunnel");
+        assert_eq!(t.kind, "token");
+        assert_eq!(t.token, "abc");
+        assert_eq!(t.tunnel_id, "abc-def");
+        assert!(t.effective_ingress().is_empty());
+
+        let mut local = Tunnel { kind: "local".into(), catch_all: "http_status:503".into(), ingress: vec![Ingress { hostname: "App.Example.com".into(), service: " http://127.0.0.1:8080 ".into(), ..Default::default() }], ..Tunnel::default() };
+        local.normalize();
+        assert_eq!(local.ingress[0].hostname, "app.example.com");
+        let eff = local.effective_ingress();
+        assert_eq!(eff.len(), 2);
+        assert_eq!(eff[1].service, "http_status:503");
+        let empty = Tunnel { kind: "config".into(), ..Tunnel::default() };
+        assert_eq!(empty.effective_ingress()[0].service, "http_status:404");
+    }
+
+    #[test]
+    fn save_and_load_roundtrip_and_unknown_fields() {
+        let d = tmpdir("roundtrip");
+        let path = d.join("config.json");
+        let cfg = Config { version: 1, settings: Settings { log_level: "warn".into(), ..Settings::default() }, tunnels: vec![Tunnel { id: "t_abc123".into(), name: "home".into(), kind: "quick".into(), target: "http://127.0.0.1:8080".into(), ..Tunnel::default() }] };
+        save(&path, &cfg).unwrap();
+        let (loaded, warn) = load(&path);
+        assert!(warn.is_none());
+        assert_eq!(loaded.settings.log_level, "warn");
+        assert_eq!(loaded.tunnels.len(), 1);
+        assert_eq!(loaded.tunnels[0].name, "home");
+        assert_eq!(loaded.tunnels[0].target, "http://127.0.0.1:8080");
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn corrupt_config_is_quarantined_not_overwritten() {
+        let d = tmpdir("corrupt");
+        let path = d.join("config.json");
+        fs::write(&path, b"{ not json").unwrap();
+        let (cfg, warn) = load(&path);
+        assert!(warn.is_some());
+        assert!(cfg.tunnels.is_empty());
+        assert!(!path.exists());
+        let backups: Vec<_> = fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).collect();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].file_name().to_string_lossy().contains("json.corrupt-"));
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn wizard_env_merges_into_settings_and_keeps_unknown_keys() {
+        let d = tmpdir("wizard");
+        let path = d.join("config.json");
+        fs::write(&path, br#"{"version":1,"keepMe":true,"settings":{"protocol":"quic","logLevel":"info"},"tunnels":[{"id":"t_keep"}]}"#).unwrap();
+        std::env::set_var("wizard_auto_start", "off");
+        std::env::set_var("wizard_auto_restart", "yes");
+        std::env::set_var("wizard_log_level", "debug");
+        std::env::set_var("wizard_protocol", "bogus");
+        apply_wizard_settings(&path).unwrap();
+        for k in ["wizard_auto_start", "wizard_auto_restart", "wizard_log_level", "wizard_protocol"] { std::env::remove_var(k); }
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v["keepMe"], true);
+        assert_eq!(v["settings"]["autoStart"], false);
+        assert_eq!(v["settings"]["autoRestart"], true);
+        assert_eq!(v["settings"]["logLevel"], "debug");
+        assert_eq!(v["settings"]["protocol"], "quic");
+        assert_eq!(v["tunnels"][0]["id"], "t_keep");
+        fs::remove_dir_all(&d).ok();
+    }
+}

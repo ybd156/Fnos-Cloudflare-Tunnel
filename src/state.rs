@@ -43,9 +43,6 @@ impl Default for Runtime {
     }
 }
 
-#[derive(Clone, Default, Debug, serde::Serialize)]
-pub struct Checks { pub logged_in: bool, pub status: String, pub url: String, pub error: String }
-
 #[derive(Clone, Default, Debug)]
 pub struct AccountState {
     pub status: String, // idle | waiting
@@ -69,7 +66,6 @@ pub struct AppState {
     pub started_at: String,
     pub account: Mutex<AccountState>,
     pub binary_busy: AtomicBool,
-    pub account_busy: AtomicBool,
     pub version: String,
 }
 
@@ -82,7 +78,7 @@ impl AppState {
         let st = Arc::new(AppState {
             paths, cfg: Mutex::new(cfg), runtimes: Mutex::new(HashMap::new()), rings: Mutex::new(HashMap::new()),
             app_log, tx, started_at: crate::paths::now_iso(), account: Mutex::new(AccountState::default()),
-            binary_busy: AtomicBool::new(false), account_busy: AtomicBool::new(false), version: crate::VERSION.to_string(),
+            binary_busy: AtomicBool::new(false), version: crate::VERSION.to_string(),
         });
         if let Some(w) = warn { st.app("WARN", &w); }
         st

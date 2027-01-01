@@ -88,6 +88,7 @@ pub async fn ensure(st: &Arc<AppState>, id: &str) -> DnsReport {
 }
 
 fn host_port(service: &str) -> Option<(String, u16)> {
+    if service.starts_with("http_status:") || service.starts_with("unix:") || matches!(service, "hello-world" | "bastion") { return None; }
     let (scheme, rest) = match service.split_once("://") { Some(x) => x, None => ("http", service) };
     let default_port = match scheme { "https" | "tls" | "wss" => 443, "http" | "ws" => 80, "tcp" | "ssh" | "rdp" => 0, _ => return None };
     let authority = rest.split('/').next().unwrap_or("");
@@ -171,4 +172,44 @@ pub async fn netcheck() -> serde_json::Value {
     }.await;
     checks.push(serde_json::json!({"name":"QUIC (UDP 7844)","ok":quic_ok.is_some(),"detail":if quic_ok.is_some() { format!("198.41.192.77 · {} ms", t0.elapsed().as_millis()) } else { "UDP 7844 不可用".into() },"ms":t0.elapsed().as_millis() as u64}));
     serde_json::Value::Array(checks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Tunnel;
+
+    #[test]
+    fn host_port_parses_schemes_defaults_and_ipv6() {
+        assert_eq!(host_port("http://127.0.0.1:8080"), Some(("127.0.0.1".into(), 8080)));
+        assert_eq!(host_port("http://127.0.0.1:8080/path?q=1"), Some(("127.0.0.1".into(), 8080)));
+        assert_eq!(host_port("https://example.com"), Some(("example.com".into(), 443)));
+        assert_eq!(host_port("http://example.com"), Some(("example.com".into(), 80)));
+        assert_eq!(host_port("ws://example.com/ws"), Some(("example.com".into(), 80)));
+        assert_eq!(host_port("wss://example.com/ws"), Some(("example.com".into(), 443)));
+        assert_eq!(host_port("tcp://10.0.0.2:22"), Some(("10.0.0.2".into(), 22)));
+        assert_eq!(host_port("http://[::1]:9000/x"), Some(("::1".into(), 9000)));
+        assert_eq!(host_port("http://user:pass@example.com:8081"), Some(("example.com".into(), 8081)));
+        assert_eq!(host_port("http_status:404"), None);
+        assert_eq!(host_port("unix:/tmp/app.sock"), None);
+        assert_eq!(host_port("tcp://host"), None);
+        assert_eq!(host_port("ftp://host:21"), None);
+    }
+
+    #[test]
+    fn target_of_only_applies_to_local_tunnels_with_tunnel_id() {
+        let d = std::env::temp_dir().join(format!("fncfd-dns-{}-{}", std::process::id(), crate::paths::now_ms()));
+        let st = AppState::new(crate::paths::Paths::rooted(&d.to_string_lossy()));
+        {
+            let mut cfg = st.cfg.lock().unwrap();
+            cfg.tunnels.push(Tunnel { id: "t_a".into(), kind: "local".into(), tunnel_id: "ABC-DEF".into(), ..Tunnel::default() });
+            cfg.tunnels.push(Tunnel { id: "t_b".into(), kind: "local".into(), ..Tunnel::default() });
+            cfg.tunnels.push(Tunnel { id: "t_c".into(), kind: "quick".into(), tunnel_id: "ABC".into(), ..Tunnel::default() });
+        }
+        assert_eq!(target_of(&st, "t_a").as_deref(), Some("abc-def.cfargotunnel.com"));
+        assert_eq!(target_of(&st, "t_b"), None);
+        assert_eq!(target_of(&st, "t_c"), None);
+        assert_eq!(target_of(&st, "missing"), None);
+        std::fs::remove_dir_all(&d).ok();
+    }
 }

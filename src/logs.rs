@@ -32,5 +32,34 @@ impl Ring {
         g.buf.iter().filter(|l| l.seq > since).take(limit.max(1)).cloned().collect()
     }
     pub fn last_seq(&self) -> u64 { let g = self.inner.lock().unwrap(); g.next - 1 }
-    pub fn clear(&self) { let mut g = self.inner.lock().unwrap(); g.buf.clear(); g.next += 1; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_assigns_monotonic_sequence_and_trims() {
+        let r = Ring::new(3);
+        assert_eq!(r.push("a").seq, 1);
+        assert_eq!(r.push("b\n").line, "b");
+        r.push("c");
+        let last = r.push("d");
+        assert_eq!(last.seq, 4);
+        assert_eq!(r.last_seq(), 4);
+        let tail: Vec<String> = r.since(0, 10).into_iter().map(|l| l.line).collect();
+        assert_eq!(tail, vec!["b", "c", "d"]);
+        assert_eq!(r.since(0, 2).len(), 2);
+        assert_eq!(r.since(0, 2)[0].seq, 3);
+    }
+
+    #[test]
+    fn ring_since_returns_only_newer_lines() {
+        let r = Ring::new(10);
+        for i in 0..5 { r.push(&format!("l{i}")); }
+        let newer: Vec<u64> = r.since(3, 10).into_iter().map(|l| l.seq).collect();
+        assert_eq!(newer, vec![4, 5]);
+        assert!(r.since(5, 10).is_empty());
+        assert_eq!(r.since(0, 1)[0].line, "l4");
+    }
 }

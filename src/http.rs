@@ -177,7 +177,7 @@ async fn route(st: &Arc<AppState>, method: &Method, segs: &[&str], query: &str, 
         (&Method::GET, ["tunnels", id, "logs"]) => {
             if st.tunnel(id).is_none() { return Err(err(StatusCode::NOT_FOUND, "隧道不存在")); }
             let since = query_u64(query, "since", 0);
-            let limit = query_u64(query, "limit", 600).min(2000) as usize;
+            let limit = query_u64(query, "limit", crate::paths::MAX_LOG_LINES as u64).min(2000) as usize;
             let ring = st.ring(id);
             let lines = ring.since(since, limit);
             Ok(ok(serde_json::json!({"lines": lines, "lastSeq": ring.last_seq(), "since": since})))
@@ -185,7 +185,7 @@ async fn route(st: &Arc<AppState>, method: &Method, segs: &[&str], query: &str, 
         (&Method::GET, ["tunnels", id, "config"]) => crate::tunnels::config_preview(st, id).map(|txt| full(StatusCode::OK, "text/plain; charset=utf-8", txt)).map_err(|e| err(StatusCode::NOT_FOUND, e)),
         (&Method::GET, ["logs"]) => {
             let since = query_u64(query, "since", 0);
-            let limit = query_u64(query, "limit", 600).min(2000) as usize;
+            let limit = query_u64(query, "limit", crate::paths::MAX_LOG_LINES as u64).min(2000) as usize;
             let lines = st.app_log.since(since, limit);
             Ok(ok(serde_json::json!({"lines": lines, "lastSeq": st.app_log.last_seq(), "since": since})))
         }

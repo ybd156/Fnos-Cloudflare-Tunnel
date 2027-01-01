@@ -20,7 +20,7 @@
 - 前端零构建、零外部 CDN、零字体/图片请求：3 个静态资源（index.html / style.css / app.js）编译进二进制，启动即用。
 - 重做信息架构与视觉：浅色/深色双主题、桌面侧栏 + 移动底部导航、两步式新建向导、详情抽屉、分组设置页。
 - 性能：事件驱动替代定时全量轮询；静态资源预压缩 + ETag/304；DOM 增量更新；日志视图按需渲染。
-- 图标重做：从项目语义出发——**隧道里的 NAS**。
+- 图标重做：从项目语义出发——**双环**（两枚相扣的圆环代表 NAS 与 Cloudflare 边缘之间的加密通道）。
 
 **非目标（本期不做）**
 - 不改 cloudflared 的调用方式与隧道模型；不引入数据库；不引入前端框架/打包器。
@@ -96,7 +96,15 @@ src/
 
 ## 9. 后续路线
 
+- [x] Rust 单元测试：`cargo test --locked` 覆盖配置合并/脱敏/持久化、日志环形缓冲、YAML 渲染与参数拼装、隧道校验、DNS 目标解析、路径原子写与日志截断（27 个用例）。
 - [ ] 用 Rust 重写 `tools/test-lifecycle.sh` 为集成测试（当前保留 shell 套件）。
 - [ ] 补充 SSE 断线重连的自动化用例与 100+ 隧道压力测试。
 - [ ] 前端拆分为可缓存的长缓存资源（hash 文件名）+ 首屏内联关键 CSS。
 - [ ] 图标提供 macOS/Windows 打包所需的多尺寸 ico/icns（如需）。
+
+## 10. 2.0.1 修复记录
+
+- `dns::host_port` 不再把 `http_status:` / `unix:` / `hello-world` / `bastion` 误当作网络地址。
+- `tunnels::normalize_service` 支持裸 IPv6 `[::1]:9000/path` 自动补全协议。
+- 清理全部 dead_code 告警，`cargo check` 零告警。
+- `build.sh` 将 fnpack 输出从工作目录收集到 `dist/cloudflared.fpk`；CI 升级 `actions/checkout@v5`。

@@ -165,3 +165,114 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Ingress;
+
+    fn paths() -> Paths { Paths::rooted("/tmp/fncfd-cf-test") }
+
+    #[test]
+    fn split_extra_handles_quotes_and_whitespace() {
+        assert_eq!(split_extra("--foo \"bar baz\" 'qux'"), vec!["--foo", "bar baz", "qux"]);
+        assert_eq!(split_extra("  --a=1   --b  "), vec!["--a=1", "--b"]);
+        assert!(split_extra("").is_empty());
+        assert_eq!(split_extra("--x 'unterminated"), vec!["--x", "unterminated"]);
+    }
+
+    #[test]
+    fn yaml_scalar_quotes_only_when_needed() {
+        assert_eq!(yaml_scalar("app.example.com"), "app.example.com");
+        assert_eq!(yaml_scalar("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+        assert_eq!(yaml_scalar(""), "\"\"");
+        assert_eq!(yaml_scalar("hello world"), "\"hello world\"");
+        assert_eq!(yaml_scalar("*wildcard"), "\"*wildcard\"");
+        assert_eq!(yaml_scalar("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn render_config_yml_includes_global_and_origin_options() {
+        let p = paths();
+        let t = Tunnel {
+            id: "t_1".into(), kind: "local".into(), tunnel_id: "11111111-2222-3333-4444-555555555555".into(),
+            catch_all: "http_status:503".into(),
+            ingress: vec![
+                Ingress { hostname: "app.example.com".into(), path: "/api".into(), service: "http://127.0.0.1:8080".into(), no_tls_verify: true, origin_server_name: "origin.local".into(), http_host_header: "host.local".into() },
+                Ingress { hostname: "ssh.example.com".into(), service: "tcp://127.0.0.1:22".into(), ..Default::default() },
+            ],
+            ..Tunnel::default()
+        };
+        let s = Settings { protocol: "quic".into(), edge_ip_version: "4".into(), region: "hkg".into(), log_level: "debug".into(), metrics_port: 20241, ..Settings::default() };
+        let y = render_config_yml(&p, &t, &s);
+        assert!(y.contains("tunnel: 11111111-2222-3333-4444-555555555555\n"));
+        assert!(y.contains("credentials-file: /tmp/fncfd-cf-test/var/.cloudflared/11111111-2222-3333-4444-555555555555.json\n"));
+        assert!(y.contains("protocol: quic\n"));
+        assert!(y.contains("edge-ip-version: 4\n"));
+        assert!(y.contains("region: hkg\n"));
+        assert!(y.contains("loglevel: debug\n"));
+        assert!(y.contains("metrics: 127.0.0.1:20241\n"));
+        assert!(y.contains("no-autoupdate: true\n"));
+        assert!(y.contains("  - hostname: app.example.com\n    path: /api\n    service: http://127.0.0.1:8080\n    originRequest:\n"));
+        assert!(y.contains("      noTLSVerify: true\n      originServerName: origin.local\n      httpHostHeader: host.local\n"));
+        assert!(y.contains("  - service: http_status:503\n"));
+        assert!(y.trim_end().ends_with("- service: http_status:503"));
+    }
+
+    #[test]
+    fn render_config_yml_uses_name_or_id_for_tunnel_ref() {
+        let p = paths();
+        let s = Settings::default();
+        let by_name = Tunnel { id: "t_x".into(), kind: "local".into(), tunnel_name: "home-tunnel".into(), ..Tunnel::default() };
+        let y = render_config_yml(&p, &by_name, &s);
+        assert!(y.starts_with("tunnel: home-tunnel\n"));
+        assert!(!y.contains("credentials-file:"));
+        let by_id = Tunnel { id: "t_x".into(), kind: "local".into(), ..Tunnel::default() };
+        assert!(render_config_yml(&p, &by_id, &s).starts_with("tunnel: t_x\n"));
+    }
+
+    #[test]
+    fn run_args_for_each_tunnel_kind() {
+        let p = paths();
+        let s = Settings::default();
+        let token = Tunnel { kind: "token".into(), token: "tok".into(), extra_args: "--grace-period 5s".into(), ..Tunnel::default() };
+        let a = run_args(&p, &token, &s);
+        assert_eq!(a, vec!["tunnel", "--no-autoupdate", "--loglevel", "info", "run", "--token", "tok", "--grace-period", "5s"]);
+        let quick = Tunnel { kind: "quick".into(), target: "http://localhost:8080".into(), ..Tunnel::default() };
+        assert_eq!(run_args(&p, &quick, &s), vec!["tunnel", "--no-autoupdate", "--loglevel", "info", "--url", "http://localhost:8080"]);
+        let local = Tunnel { id: "t_l".into(), kind: "local".into(), tunnel_name: "my-tunnel".into(), ..Tunnel::default() };
+        let a = run_args(&p, &local, &s);
+        assert_eq!(a[4..], ["--config", "/tmp/fncfd-cf-test/var/tunnels/t_l.yml", "run", "my-tunnel"]);
+        let cfg = Tunnel { id: "t_c".into(), kind: "config".into(), config_file: "/etc/cloudflared/c.yml".into(), ..Tunnel::default() };
+        let a = run_args(&p, &cfg, &s);
+        assert_eq!(a[4..], ["--config", "/etc/cloudflared/c.yml", "run"]);
+    }
+
+    #[test]
+    fn global_args_reflect_settings() {
+        let s = Settings { protocol: "http2".into(), edge_ip_version: "6".into(), region: "sin".into(), log_level: "warn".into(), metrics_port: 9000, ..Settings::default() };
+        assert_eq!(global_args(&s), vec!["--protocol", "http2", "--edge-ip-version", "6", "--region", "sin", "--metrics", "127.0.0.1:9000", "--loglevel", "warn"]);
+        assert_eq!(global_args(&Settings::default()), vec!["--loglevel", "info"]);
+    }
+
+    #[test]
+    fn decode_token_reads_account_and_tunnel_id() {
+        let (a, t) = decode_token("eyJhIjoiYWNjIiwidCI6InRpZCIsInMiOiJzZWMifQ==").unwrap();
+        assert_eq!((a.as_str(), t.as_str()), ("acc", "tid"));
+        assert!(decode_token("not-base64!!").is_none());
+        assert!(decode_token("aGVsbG8=").is_none());
+    }
+
+    #[tokio::test]
+    async fn version_of_runs_binary_and_parses_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("fncfd-ver-{}-{}", std::process::id(), crate::paths::now_ms()));
+        std::fs::create_dir_all(&d).unwrap();
+        let bin = d.join("cloudflared");
+        std::fs::write(&bin, "#!/bin/sh\necho 'cloudflared version 2026.12.2 (built 2026-12-01)'\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(version_of(&bin).await.as_deref(), Some("2026.12.2"));
+        assert_eq!(version_of(&d.join("missing")).await, None);
+        std::fs::remove_dir_all(&d).ok();
+    }
+}

@@ -19,6 +19,7 @@ pub const RESTART_MAX_ATTEMPTS: u32 = 10;
 pub const RESTART_STABLE_MS: u64 = 120_000;
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct Paths {
     pub app_name: String,
     pub app_dest: PathBuf,
@@ -61,6 +62,7 @@ impl Paths {
         Self::build(name, app_dest, pkg_var, pkg_tmp, pkg_etc, tcp_port, gateway)
     }
 
+    #[cfg(test)]
     pub fn rooted(root: &str) -> Self {
         let abs = PathBuf::from(root);
         Self::build("cloudflared".into(), abs.join("target"), abs.join("var"), abs.join("tmp"), abs.join("etc"), 0, "/app/cloudflared".into())
@@ -117,10 +119,6 @@ impl Paths {
     pub fn credential_file(&self, uuid: &str) -> PathBuf {
         self.cf_dir.join(format!("{uuid}.json"))
     }
-}
-
-pub fn exists(path: &Path) -> bool {
-    fs::metadata(path).is_ok()
 }
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -296,4 +294,84 @@ pub fn random_hex(bytes: usize) -> String {
         }
     }
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("fncfd-paths-{tag}-{}-{}", std::process::id(), now_ms()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn iso_format_and_parse_roundtrip() {
+        for (secs, millis) in [(0i64, 0u32), (1_700_000_000, 123), (1_893_456_000, 999), (951_782_400, 1)] {
+            let s = format_iso(secs, millis);
+            assert_eq!(parse_iso_ms(&s), Some(secs * 1000 + millis as i64), "{s}");
+        }
+        assert_eq!(format_iso(0, 0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(parse_iso_ms("garbage"), None);
+    }
+
+    #[test]
+    fn atomic_write_sets_mode_and_replaces() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmpdir("atomic");
+        let f = d.join("sub").join("cfg.json");
+        atomic_write(&f, b"one", 0o600).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"one");
+        assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        atomic_write(&f, b"two", 0o600).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"two");
+        let leftovers = fs::read_dir(f.parent().unwrap()).unwrap().filter_map(|e| e.ok()).count();
+        assert_eq!(leftovers, 1);
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn append_private_adds_newline_and_rotates() {
+        let d = tmpdir("append");
+        let f = d.join("t.log");
+        append_private(&f, "line1", 1024).unwrap();
+        append_private(&f, "line2\n", 1024).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "line1\nline2\n");
+        append_private(&f, "line3", 8).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "line3\n");
+        assert_eq!(fs::read_to_string(d.join("t.log.1")).unwrap(), "line1\nline2\n");
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn read_tail_lines_handles_byte_and_line_limits() {
+        let d = tmpdir("tail");
+        let f = d.join("t.log");
+        fs::write(&f, "a\nb\nc\nd\ne\n").unwrap();
+        assert_eq!(read_tail_lines(&f, 1 << 20, 3), vec!["c", "d", "e"]);
+        assert_eq!(read_tail_lines(&f, 1 << 20, 0), vec!["a", "b", "c", "d", "e"]);
+        let tail = read_tail_lines(&f, 4, 10);
+        assert_eq!(tail, vec!["e"]);
+        assert!(read_tail_lines(&d.join("missing"), 1024, 10).is_empty());
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn rooted_layout_and_lock_guard() {
+        let d = tmpdir("rooted");
+        let p = Paths::rooted(&d.to_string_lossy());
+        assert!(p.config_file.starts_with(&d));
+        assert_eq!(p.active_cf_bin(), p.cf_bin);
+        fs::create_dir_all(p.pkg_var.join("bin")).unwrap();
+        fs::write(&p.cf_bin_updated, b"x").unwrap();
+        assert_eq!(p.active_cf_bin(), p.cf_bin_updated);
+        let lock = p.lock_file.clone();
+        let g = acquire_lock(&lock).unwrap();
+        assert!(acquire_lock(&lock).is_err());
+        drop(g);
+        assert!(acquire_lock(&lock).is_ok());
+        assert_eq!(random_hex(8).len(), 16);
+        fs::remove_dir_all(&d).ok();
+    }
 }

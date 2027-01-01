@@ -16,20 +16,25 @@ fn uuid_re() -> &'static regex::Regex {
 
 pub fn valid_hostname(h: &str) -> bool { host_re().is_match(h) }
 
+fn bare_host_port(s: &str) -> bool {
+    // hostname or bracketed IPv6, followed by :port and optional path
+    regex::Regex::new(r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.\-]+):\d{1,5}(/.*)?$").map(|r| r.is_match(s)).unwrap_or(false)
+}
+
 fn svc_ok(s: &str) -> bool {
     if s.is_empty() || s.len() > 300 || s.chars().any(|c| c.is_whitespace() || c.is_control()) { return false; }
     for p in ["http://", "https://", "tcp://", "ssh://", "rdp://", "smb://", "unix:", "http_status:", "hello-world", "bastion", "ws://", "wss://"] {
         if s.starts_with(p) { return true; }
     }
     // bare host:port is accepted and treated as http
-    regex::Regex::new(r"^[A-Za-z0-9.\-\[\]:]+:\d{1,5}(/.*)?$").map(|r| r.is_match(s)).unwrap_or(false)
+    bare_host_port(s)
 }
 
 fn normalize_service(s: &str) -> String {
     let s = s.trim();
     if s.is_empty() { return String::new(); }
     if s.contains("://") || s.starts_with("unix:") || s.starts_with("http_status:") || s == "hello-world" || s == "bastion" { return s.to_string(); }
-    if regex::Regex::new(r"^[A-Za-z0-9.\-\[\]]+:\d{1,5}(/.*)?$").map(|r| r.is_match(s)).unwrap_or(false) { return format!("http://{s}"); }
+    if bare_host_port(s) { return format!("http://{s}"); }
     s.to_string()
 }
 
@@ -237,3 +242,89 @@ pub fn config_preview(st: &AppState, id: &str) -> Result<String, String> {
 }
 
 pub fn _unused(_: &Config) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn local_with(rules: Vec<Ingress>) -> Tunnel {
+        Tunnel { id: "t_test".into(), name: "test".into(), kind: "local".into(), tunnel_id: "11111111-2222-3333-4444-555555555555".into(), ingress: rules, ..Tunnel::default() }
+    }
+
+    #[test]
+    fn hostname_and_service_validation() {
+        assert!(valid_hostname("app.example.com"));
+        assert!(valid_hostname("*.example.com"));
+        assert!(!valid_hostname("localhost"));
+        assert!(!valid_hostname("-bad.example.com"));
+        assert!(!valid_hostname("app..example.com"));
+        assert_eq!(normalize_service("127.0.0.1:8080"), "http://127.0.0.1:8080");
+        assert_eq!(normalize_service("[::1]:9000/x"), "http://[::1]:9000/x");
+        assert_eq!(normalize_service("https://example.com"), "https://example.com");
+        assert_eq!(normalize_service("unix:/tmp/app.sock"), "unix:/tmp/app.sock");
+        assert_eq!(normalize_service("hello-world"), "hello-world");
+        assert!(svc_ok("http://127.0.0.1:8080"));
+        assert!(svc_ok("tcp://127.0.0.1:22"));
+        assert!(svc_ok("http_status:404"));
+        assert!(!svc_ok("javascript:alert(1)"));
+        assert!(!svc_ok("http://bad space"));
+        assert!(!svc_ok(""));
+    }
+
+    #[test]
+    fn validate_accepts_valid_local_tunnel() {
+        let t = local_with(vec![
+            Ingress { hostname: "app.example.com".into(), service: "http://127.0.0.1:8080".into(), ..Default::default() },
+            Ingress { hostname: "ssh.example.com".into(), service: "tcp://127.0.0.1:22".into(), ..Default::default() },
+        ]);
+        assert!(validate(&t).is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_bad_tokens_targets_and_ingress() {
+        let mut tok = Tunnel { name: "tok".into(), kind: "token".into(), token: "bad".into(), ..Tunnel::default() };
+        assert!(validate(&tok).unwrap_err().contains("Token 格式无效"));
+        tok.token = "eyJhIjoiYWNjIiwidCI6InRpZCIsInMiOiJzZWMifQ==".into();
+        assert!(validate(&tok).is_ok());
+
+        let quick = Tunnel { name: "q".into(), kind: "quick".into(), target: "localhost:8080".into(), ..Tunnel::default() };
+        assert!(validate(&quick).unwrap_err().contains("本地服务地址格式无效"));
+
+        let single = local_with(vec![Ingress { hostname: "app.example.com".into(), service: "http://127.0.0.1:8080".into(), ..Default::default() }]);
+        assert!(validate(&single).is_ok());
+
+        let dup = local_with(vec![
+            Ingress { hostname: "app.example.com".into(), service: "http://127.0.0.1:8080".into(), ..Default::default() },
+            Ingress { hostname: "app.example.com".into(), service: "http://127.0.0.1:8081".into(), ..Default::default() },
+        ]);
+        assert!(validate(&dup).unwrap_err().contains("主机名重复"));
+
+        let early_catchall = Tunnel { id: "t_cfg".into(), name: "cfg".into(), kind: "config".into(), ingress: vec![
+            Ingress { service: "http_status:404".into(), ..Default::default() },
+            Ingress { hostname: "app.example.com".into(), service: "http://127.0.0.1:8080".into(), ..Default::default() },
+        ], ..Tunnel::default() };
+        assert!(validate(&early_catchall).unwrap_err().contains("兜底规则只能放在最后"));
+
+        let bad_host = local_with(vec![Ingress { hostname: "not a host".into(), service: "http://127.0.0.1:8080".into(), ..Default::default() }]);
+        assert!(validate(&bad_host).unwrap_err().contains("主机名格式无效"));
+
+        let cfg = Tunnel { kind: "config".into(), name: "cfg".into(), config_file: "/definitely/not/here.yml".into(), ..Tunnel::default() };
+        assert!(validate(&cfg).unwrap_err().contains("配置文件不存在"));
+        let cfg_no_rules = Tunnel { kind: "config".into(), name: "cfg".into(), ..Tunnel::default() };
+        assert!(validate(&cfg_no_rules).unwrap_err().contains("至少需要一条入站规则"));
+    }
+
+    #[test]
+    fn apply_payload_keeps_masked_token_and_normalizes_ingress() {
+        let mut t = Tunnel { kind: "token".into(), token: "eyJhIjoiYWNjIiwidCI6InRpZCIsInMiOiJzZWMifQ==".into(), ..Tunnel::default() };
+        let v = serde_json::json!({"name":" new name ","token":"eyJh…zZWMifQ","ingress":[{"hostname":" App.Example.com ","service":"127.0.0.1:8080"},{"hostname":"","service":""}]});
+        apply_payload(&mut t, &v, false);
+        assert_eq!(t.name, " new name ");
+        assert!(t.token.starts_with("eyJhIjoi"));
+        assert_eq!(t.ingress.len(), 1);
+        assert_eq!(t.ingress[0].hostname, "app.example.com");
+        assert_eq!(t.ingress[0].service, "http://127.0.0.1:8080");
+        apply_payload(&mut t, &serde_json::json!({"token":"newtoken"}), false);
+        assert_eq!(t.token, "newtoken");
+    }
+}

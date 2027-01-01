@@ -47,7 +47,7 @@
 | --- | --- |
 | ![mobile](docs/screenshots/mobile_overview.png) | ![mobile wizard](docs/screenshots/mobile_wizard_local.png) |
 
-图标「隧道里的 NAS」：
+图标「双环」：
 
 ![icon](cloudflared/ICON_256.PNG)
 
@@ -59,7 +59,7 @@ fnos-cloudflared/
 ├── src/                         # 后端：paths / config / state / logs / cloudflared /
 │                                #       supervisor / tunnels / account / dns / http
 ├── cloudflared/                 # fnpack 工程目录（目录名必须等于 appname）
-│   ├── manifest                 # 应用元信息（version 2.0.0，无 install_dep_apps）
+│   ├── manifest                 # 应用元信息（version 2.0.1，无 install_dep_apps）
 │   ├── ICON.svg / ICON.PNG / ICON_256.PNG
 │   ├── app/www/                 # index.html + style.css + app.js + icon.png（编译进二进制）
 │   ├── app/ui/config            # 应用入口配置
@@ -96,7 +96,7 @@ fnos-cloudflared/
 
 `build.sh` 会：`cargo build --release --locked` → 安装 `cloudflared/app/bin/fncfd` →
 `node --check` 校验前端语法（可选）→ 按固定版本与 SHA-256 校验/下载内置 `cloudflared` →
-检查必需载荷 → `fnpack build -d cloudflared`。
+检查必需载荷 → `fnpack build -d cloudflared` → 将工作目录生成的 `cloudflared.fpk` 收集到 `dist/cloudflared.fpk`。
 
 开发验证：
 
