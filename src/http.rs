@@ -48,6 +48,29 @@ fn asset_for(path: &str) -> Option<&'static Asset> {
     }
 }
 
+/// The SPA shell is rendered per request so that relative asset URLs resolve
+/// under the fnOS gateway prefix (`/app/cloudflared`) as well as on a bare
+/// port. `%%CF_BASE%%` is replaced with the prefix the request arrived under,
+/// or an empty string when there is none.
+fn render_index(base: &str) -> String {
+    String::from_utf8_lossy(INDEX.data).replace("%%CF_BASE%%", base)
+}
+
+fn serve_index(base: &str) -> Resp {
+    let html = render_index(base);
+    let mut r = full(StatusCode::OK, INDEX.ct, html);
+    r.headers_mut().insert(CACHE_CONTROL, "no-store".parse().unwrap());
+    r
+}
+
+/// Returns the gateway prefix when `path` is exactly that prefix or a
+/// sub-path of it. A sibling such as `/app/cloudflared2` must not match.
+fn gateway_base<'p>(prefix: &'p str, path: &str) -> Option<&'p str> {
+    if prefix.is_empty() { return None; }
+    let rest = path.strip_prefix(prefix)?;
+    if rest.is_empty() || rest.starts_with('/') { Some(prefix) } else { None }
+}
+
 fn serve_asset(a: &'static Asset, req: &Request<Incoming>) -> Resp {
     let etag = format!("\"{}-{}\"", a.name, a.data.len());
     if req.headers().get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
@@ -122,14 +145,19 @@ async fn handle(st: Arc<AppState>, req: Request<Incoming>) -> Result<Resp, Infal
     let raw_path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
     let mut path = raw_path.clone();
+    let mut base = "";
     let prefix = st.paths.gateway_prefix.trim_end_matches('/');
-    if !prefix.is_empty() && path.starts_with(prefix) {
-        path = path[prefix.len()..].to_string();
-        if path.is_empty() { path = "/".into(); }
+    if let Some(found) = gateway_base(prefix, &path) {
+        let rest = &path[found.len()..];
+        path = if rest.is_empty() { "/".into() } else { rest.to_string() };
+        base = found;
     }
     if !path.starts_with("/api/") {
         if method != Method::GET && method != Method::HEAD { return Ok(err(StatusCode::METHOD_NOT_ALLOWED, "方法不允许")); }
-        if let Some(a) = asset_for(&path) { return Ok(serve_asset(a, &req)); }
+        if let Some(a) = asset_for(&path) {
+            if a.name == "index.html" { return Ok(serve_index(base)); }
+            return Ok(serve_asset(a, &req));
+        }
         if path == "/healthz" { return Ok(ok(serde_json::json!({"ok": true}))); }
         return Ok(err(StatusCode::NOT_FOUND, "未找到"));
     }
@@ -224,5 +252,40 @@ pub async fn run_tcp(st: Arc<AppState>, listener: tokio::net::TcpListener) {
             Ok((stream, _)) => { let _ = stream.set_nodelay(true); let st = st.clone(); tokio::spawn(async move { serve_conn(st, stream).await; }); }
             Err(e) => { st.app("WARN", &format!("accept 失败：{e}")); tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_base_matches_only_prefix_boundaries() {
+        assert_eq!(gateway_base("/app/cloudflared", "/app/cloudflared"), Some("/app/cloudflared"));
+        assert_eq!(gateway_base("/app/cloudflared", "/app/cloudflared/style.css"), Some("/app/cloudflared"));
+        assert_eq!(gateway_base("/app/cloudflared", "/app/cloudflared2/style.css"), None);
+        assert_eq!(gateway_base("/app/cloudflared", "/app/style.css"), None);
+        assert_eq!(gateway_base("", "/style.css"), None);
+    }
+
+    #[test]
+    fn index_shell_anchors_relative_assets_under_gateway_prefix() {
+        let template = String::from_utf8_lossy(INDEX.data);
+        assert!(template.contains("<base href=\"%%CF_BASE%%/\">"), "index.html must keep the base placeholder");
+        let prefixed = render_index("/app/cloudflared");
+        assert!(prefixed.contains("<base href=\"/app/cloudflared/\">"));
+        assert!(prefixed.contains("href=\"style.css\"") && prefixed.contains("src=\"app.js\""));
+        assert!(!prefixed.contains("%%CF_BASE%%"));
+        let bare = render_index("");
+        assert!(bare.contains("<base href=\"/\">"));
+        assert!(!bare.contains("%%CF_BASE%%"));
+    }
+
+    #[test]
+    fn index_is_not_served_with_stale_etag_cache() {
+        // The shell varies by gateway prefix, so it must never be long-cached.
+        let resp = serve_index("/app/cloudflared");
+        assert_eq!(resp.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
+        assert!(resp.headers().get(ETAG).is_none());
     }
 }

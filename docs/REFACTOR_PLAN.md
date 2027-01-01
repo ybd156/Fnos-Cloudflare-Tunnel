@@ -108,3 +108,9 @@ src/
 - `tunnels::normalize_service` 支持裸 IPv6 `[::1]:9000/path` 自动补全协议。
 - 清理全部 dead_code 告警，`cargo check` 零告警。
 - `build.sh` 将 fnpack 输出从工作目录收集到 `dist/cloudflared.fpk`；CI 升级 `actions/checkout@v5`。
+
+## 11. 2.0.2 修复记录
+
+- **fnOS 桌面端空白页**：网关以 `/app/cloudflared`（无尾斜杠）打开时，`index.html` 的相对资源被解析到 `/app/style.css` 与 `/app/app.js` 而 404。现改为 `<base href="%%CF_BASE%%/">` 占位，由服务端按请求实际前缀注入（裸端口注入 `/`），并修正前缀边界匹配（`/app/cloudflared2` 不再误剥离）。
+- **桌面窗口旧图标**：`cloudflared/app/ui/images/icon_64.png` 与 `icon_256.png` 仍是 1.4.x 橙色旧图标，已同步为「双环」新图标。
+- 新增 3 个回归测试（`http::tests`），单元测试共 30 个。
