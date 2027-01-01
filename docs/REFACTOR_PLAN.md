@@ -125,3 +125,10 @@ src/
 ## 13. 2.0.4 修复记录
 
 - **DNS 路由修复 1003**：`dns::ensure` 调用 `cloudflared tunnel route dns` 时补上 `--overwrite-dns`，主机名已存在 A / AAAA / CNAME 时不再报 “record with that host already exists”，自动覆盖为隧道 CNAME。新增 `route_dns_args` 与回归测试，单元测试共 34 个。
+
+## 14. 发版规则调整（2027-01-02）
+
+- 版本号改为 `YYYYMMDD.N`（北京时间当天日期 + 当天第 N 个包）。当天多次发版递增 N，并由 CI 删除当天旧的 Release/标签/资产，只保留当天最新包；不同日期全部保留。
+- `build.rs` 读取 `cloudflared/manifest` 的 `version` 注入 `FNCFD_VERSION`，`fncfd --version` 与界面快照不再硬编码；`Cargo.toml` 保留内部 semver。
+- 新增 `tools/release.sh` 自动计算序号、写 manifest/changelog、提交、打标签并推送；`.github/workflows/build.yml` 新增同一天旧 Release 清理步骤。
+- 2.0.3 / 2.0.4 两个同日旧 semver Release 迁移合并为 `20270102.1`。

@@ -79,6 +79,34 @@ jobs:
             echo "size=$(( $(stat -c %s "dist/$asset") / 1024 / 1024 ))MB"
           } >> "$GITHUB_OUTPUT"
 
+      - name: 清理当天旧版本（同一天只保留最新包）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cur="${GITHUB_REF_NAME#v}"
+          day="${cur%%.*}"
+          # 仅日期计数版本参与清理；旧 semver 标签不受影响
+          if ! printf '%s' "$cur" | grep -Eq '^[0-9]{8}\.[1-9][0-9]*$'; then exit 0; fi
+          echo "当前版本 $cur，清理 $day 的旧 Release"
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
+            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+            case "$tag" in
+              "v${day}."*)
+                echo "删除当天旧 Release: $tag"
+                gh release delete "$tag" --yes --cleanup-tag || true
+                ;;
+            esac
+          done
+          # 兜底清理同一天残留的标签
+          git ls-remote --tags origin "v${day}.*" | awk '{print $2}' | sed 's#refs/tags/##' | while read -r tag; do
+            [ -z "$tag" ] && continue
+            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+            echo "删除当天旧标签: $tag"
+            git push origin ":refs/tags/$tag" || true
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: cloudflared-${{ steps.artefact.outputs.version }}
