@@ -108,7 +108,7 @@ for f in "${REQUIRED[@]}"; do
     [ -f "$ROOT/cloudflared/$f" ] || fail "missing payload file: cloudflared/$f"
 done
 MANIFEST_VERSION="$(sed -n 's/^version = //p' "$ROOT/cloudflared/manifest" | head -n1)"
-echo "$MANIFEST_VERSION" | grep -Eq '^[0-9]{8}\.[1-9][0-9]*$' || fail "manifest version must be YYYYMMDD.N: ${MANIFEST_VERSION:-<empty>}"
+echo "$MANIFEST_VERSION" | grep -Eq '^[0-9]{4}\.[1-9][0-9]{2,3}\.[1-9][0-9]*$' || fail "manifest version must be YYYY.MDD.N (e.g. 2027.102.1): ${MANIFEST_VERSION:-<empty>}"
 "$ROOT/cloudflared/app/bin/fncfd" --version | grep -Fq "fncfd ${MANIFEST_VERSION} " || fail "binary version does not match manifest ${MANIFEST_VERSION}"
 echo "payload: ${#REQUIRED[@]} required files present (version ${MANIFEST_VERSION})"
 

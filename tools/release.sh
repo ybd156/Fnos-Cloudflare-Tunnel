@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 按「日期 + 当天序号」发版：YYYYMMDD.N
+# 按「年.月日.当天序号」发版：YYYY.MDD.N（如 2027.102.1 = 2027-01-02 当天第 1 次）
 #   ./tools/release.sh "本次更新说明（一行，可含 <br /> 等 changelog HTML）"
 # 规则：
 #   - 当天第一次发版 N=1；同一天再次发版 N 递增；
@@ -12,9 +12,10 @@ cd "$ROOT"
 [ $# -ge 1 ] && [ -n "$1" ] || { echo "用法: tools/release.sh \"本次更新说明\"" >&2; exit 2; }
 NOTE="$1"
 if [ -n "$(git status --porcelain)" ]; then echo "ERROR: 工作区不干净，请先提交代码改动" >&2; exit 1; fi
-TODAY="$(TZ=Asia/Shanghai date +%Y%m%d)"
+TODAY="$(TZ=Asia/Shanghai date +%Y.%-m%d)"
 CUR="$(sed -n 's/^version = //p' cloudflared/manifest | head -n1)"
-if [[ "$CUR" =~ ^${TODAY}\.([0-9]+)$ ]]; then N=$(( BASH_REMATCH[1] + 1 )); else N=1; fi
+PREFIX="${TODAY}."
+if [[ "$CUR" == "$PREFIX"* ]] && [[ "${CUR#"$PREFIX"}" =~ ^[0-9]+$ ]]; then N=$(( ${CUR#"$PREFIX"} + 1 )); else N=1; fi
 VER="${TODAY}.${N}"
 python3 - "$VER" "$NOTE" <<'PY'
 import sys

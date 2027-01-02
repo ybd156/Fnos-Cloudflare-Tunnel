@@ -60,9 +60,9 @@ fnos-cloudflared/
 ├── src/                         # 后端：paths / config / state / logs / cloudflared /
 │                                #       supervisor / tunnels / account / dns / http
 ├── cloudflared/                 # fnpack 工程目录（目录名必须等于 appname）
-│   ├── manifest                 # 应用元信息（version 20270102.1，无 install_dep_apps）
+│   ├── manifest                 # 应用元信息（version 2027.102.1，无 install_dep_apps）
 │   ├── ICON.svg / ICON.PNG / ICON_256.PNG
-│   ├── app/www/                 # index.html + style.css + app.js + icon.png（编译进二进制）
+│   ├── app/www/                 # index.html + style.css + app.js + icon2.png（编译进二进制）
 │   ├── app/ui/config            # 应用入口配置
 │   ├── app/bin/fncfd            # 构建产物（不提交）
 │   ├── cmd/                     # 生命周期脚本（含共用库 _lib）
@@ -72,7 +72,6 @@ fnos-cloudflared/
 ├── docs/
 │   ├── REFACTOR_PLAN.md         # 2.0 重构方案、性能清单、图标说明、验收
 │   ├── ARCHITECTURE.md          # 2.0 架构与模块边界
-│   ├── DESIGN.md                # 1.x 缺陷与不变量历史记录
 │   └── screenshots/             # 界面样例
 └── build.sh                     # cargo 构建 → 校验载荷 → fnpack 打包
 ```

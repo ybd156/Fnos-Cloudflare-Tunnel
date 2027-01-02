@@ -86,25 +86,30 @@ jobs:
         run: |
           set -euo pipefail
           cur="${GITHUB_REF_NAME#v}"
-          day="${cur%%.*}"
-          # 仅日期计数版本参与清理；旧 semver 标签不受影响
-          if ! printf '%s' "$cur" | grep -Eq '^[0-9]{8}\.[1-9][0-9]*$'; then exit 0; fi
+          # 新格式 YYYY.MDD.N：当天前缀为 vYYYY.MDD.
+          if ! printf '%s' "$cur" | grep -Eq '^[0-9]{4}\.[1-9][0-9]{2,3}\.[1-9][0-9]*$'; then exit 0; fi
+          day="${cur%.*}"                       # 2027.102
+          IFS=. read -r year md seq <<< "$cur"
+          month="${md:0:${#md}-2}"; dd="${md: -2}"
+          legacy="v${year}$(printf '%02d' "$month")${dd}."   # 兼容迁移前的 YYYYMMDD.N 标签
           echo "当前版本 $cur，清理 $day 的旧 Release"
           gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
             [ "$tag" = "$GITHUB_REF_NAME" ] && continue
             case "$tag" in
-              "v${day}."*)
+              "v${day}."*|"$legacy"*)
                 echo "删除当天旧 Release: $tag"
                 gh release delete "$tag" --yes --cleanup-tag || true
                 ;;
             esac
           done
-          # 兜底清理同一天残留的标签
-          git ls-remote --tags origin "v${day}.*" | awk '{print $2}' | sed 's#refs/tags/##' | while read -r tag; do
-            [ -z "$tag" ] && continue
-            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
-            echo "删除当天旧标签: $tag"
-            git push origin ":refs/tags/$tag" || true
+          # 兜底清理同一天残留的标签（新旧两种前缀）
+          for prefix in "v${day}." "$legacy"; do
+            git ls-remote --tags origin "${prefix}*" | awk '{print $2}' | sed 's#refs/tags/##' | while read -r tag; do
+              [ -z "$tag" ] && continue
+              [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+              echo "删除当天旧标签: $tag"
+              git push origin ":refs/tags/$tag" || true
+            done
           done
 
       - uses: actions/upload-artifact@v4

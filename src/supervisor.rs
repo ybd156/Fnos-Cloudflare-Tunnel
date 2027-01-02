@@ -130,6 +130,8 @@ async fn supervise(st: Arc<AppState>, id: String, notify: Arc<Notify>) {
         if !t.token.is_empty() { shown = shown.replace(&t.token, "••••••"); }
         st.app("INFO", &format!("启动隧道 {} ({}) · cloudflared {}", t.name, id, shown));
         let mut cmd = cloudflared::base_command(&p, &bin);
+        // Keep the token out of argv (/proc/<pid>/cmdline is world-readable).
+        if t.kind == "token" { cmd.env("TUNNEL_TOKEN", &t.token); }
         cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(c) => c,

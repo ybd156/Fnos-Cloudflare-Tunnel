@@ -128,10 +128,11 @@ src/
 
 ## 14. 发版规则调整（2027-01-02）
 
-- 版本号改为 `YYYYMMDD.N`（北京时间当天日期 + 当天第 N 个包）。当天多次发版递增 N，并由 CI 删除当天旧的 Release/标签/资产，只保留当天最新包；不同日期全部保留。
+- 版本号采用 `YYYY.MDD.N`：年份 + 北京时间当天「月+两位日」（1 月 2 日 = `102`，11 月 2 日 = `1102`）+ 当天第 N 次修改。当天多次发版递增 N，并由 CI 删除当天旧的 Release/标签/资产，只保留当天最新包；不同日期全部保留。
+- 兼容旧 `YYYYMMDD.N`：`appupdate` 同时解析两种格式，同一天内新格式始终高于旧格式，确保老版本能收到新格式更新。CI 清理时同时匹配当天的旧格式标签，避免迁移当天残留多个包。
 - `build.rs` 读取 `cloudflared/manifest` 的 `version` 注入 `FNCFD_VERSION`，`fncfd --version` 与界面快照不再硬编码；`Cargo.toml` 保留内部 semver。
 - 新增 `tools/release.sh` 自动计算序号、写 manifest/changelog、提交、打标签并推送；`.github/workflows/build.yml` 新增同一天旧 Release 清理步骤。
-- 2.0.3 / 2.0.4 两个同日旧 semver Release 迁移合并为 `20270102.1`。
+- 2.0.3 / 2.0.4 两个同日旧 semver Release 迁移合并为 `20270102.1`，随后统一切换到 `2027.102.1`。
 
 ## 15. 应用更新（20270102.2）
 
@@ -139,3 +140,20 @@ src/
 - 新增 `src/appupdate.rs`：`GET /api/app/update` 读取 GitHub 最新 Release，与当前 `YYYYMMDD.N` 版本比较并返回更新说明、发布时间、fpk 资产信息；`POST /api/app/download` 并发请求官方与多条加速线路下载 `.fpk`（校验 gzip 头、gzip 可解压、最小体积与 Release 声明大小），保存到 `<pkg_var>/updates/` 并清理同目录旧包；`GET /api/app/package` 以附件形式返回已下载的最新安装包供浏览器保存。
 - 设置页新增「应用更新」卡片：显示当前版本、检查状态、最新版本、更新说明、发布页链接；有新版本时可下载安装包，完成后显示保存路径、浏览器下载入口与飞牛应用中心手动安装步骤。
 - 前端仅在用户点击时发起检查/下载；下载期间服务端用 `app_update_busy` 防并发，完成后通过 SSE 刷新状态。新增 3 个单元测试，共 37 个。
+
+## 16. 新建隧道向导重做（2027.102.1）
+
+- **滚动结构**：`.modal` 改为纵向弹性布局，`.modal-head` / `.modal-foot` 固定，`.modal-body` 独立滚动；窄屏底部按钮始终可见，不再被长表单顶出视口。
+- **文案与字段**：「隧道名称」改为「本机名称」，说明改为「仅在本机显示，用来区分不同隧道」；「关联的云端隧道」不再让用户二选一填写，改为分段控件「使用已有隧道 / 新建隧道」。
+- **登录引导**：未登录时展示带图标的登录卡片与「前往登录」按钮；草稿保存在内存中，登录成功后（账户状态由 waiting 变为已登录）自动重新打开向导并恢复已填内容。
+- **交互与可达性**：打开时自动聚焦首个字段；第 1 步按 Enter 进入下一步，第 2 步按 Enter 提交；校验失败自动滚动并聚焦首个错误字段；提交失败显示表单级错误横幅；提交中禁用按钮并展示加载状态；Esc 关闭脏表单前弹出确认；Tab 焦点限制在弹窗内。
+- **视觉细节**：入站规则卡片聚焦高亮与品牌色序号、删除按钮弱化为图标按钮；规则计数胶囊；登录卡片、分段控件与错误横幅样式；`≤600px` 时规则网格单列、登录按钮换行、底部说明隐藏。
+- 桌面 1440×900、800×630 与移动端 390×844 经 Playwright 实测无横向溢出、无控制台错误；截图已更新到 `docs/screenshots/`。
+
+## 17. 仓库精简
+
+- 删除未被任何文档或构建引用的 `FPK-SPEC.md`（1.x 调研期整理的 fnOS 规范副本）与过时的 `docs/DESIGN.md`（Node/Go 时代缺陷记录，内容已被 ARCHITECTURE / REFACTOR_PLAN 覆盖）。
+- `tools/test-lifecycle.sh` 删除已失效的 Go 编译分支与过期注释，直接使用 `build.sh` 产出的 `cloudflared/app/bin/fncfd`；按 Rust 运行时行为更新 5 处旧 Go 断言（`/api/snapshot`、`<base href>`、创建后由前端调用 start、`{"ok":true}` 响应）。
+- 安全回归修复：Token 隧道改为通过 `TUNNEL_TOKEN` 环境变量传给 cloudflared，不再放进 argv（避免 `/proc/<pid>/cmdline` 泄露）；单测断言 argv 不含 token。
+- 清理本地忽略产物：`target/`、`cloudflared/app/bin/`、`.toolchain/`（均由构建重新生成，不进入 Git）。
+- 验证：`cargo test --offline` 37 passed；`tools/test-lifecycle.sh` 55 passed / 0 failed。

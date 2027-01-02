@@ -31,16 +31,40 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("初始化 HTTP 客户端失败：{}", brief(&e)))
 }
 
-/// Parses the date-counter version `YYYYMMDD.N` into `(date, sequence)`.
-pub fn parse_ver(v: &str) -> Option<(u32, u32)> {
+/// Parses the release version into `(year, month, day, scheme, sequence)`.
+///
+/// Current format: `YYYY.MDD.N` — year, month (1-12, no leading zero) + two-digit
+/// day, and N is the Nth build that day. Example: 2027.102.1 = 2027-01-02, build 1.
+/// Legacy format `YYYYMMDD.N` is still understood for upgrades; on the same date a
+/// current-format release outranks any legacy one.
+pub fn parse_ver(v: &str) -> Option<(u32, u32, u32, u8, u32)> {
     let s = v.trim().trim_start_matches('v').trim();
-    let (day, seq) = s.split_once('.')?;
-    if day.len() != 8 || !day.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    let seq: u32 = seq.parse().ok()?;
-    if seq == 0 { return None; }
-    let day: u32 = day.parse().ok()?;
-    Some((day, seq))
+    let parts: Vec<&str> = s.split('.').collect();
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    let valid_date = |m: u32, d: u32| (1..=12).contains(&m) && (1..=31).contains(&d);
+    match parts.as_slice() {
+        [y, md, seq] => {
+            if y.len() != 4 || !digits(y) || !digits(seq) || !(3..=4).contains(&md.len()) || !digits(md) || md.starts_with('0') { return None; }
+            let year: u32 = y.parse().ok()?;
+            let md: u32 = md.parse().ok()?;
+            let (month, day) = (md / 100, md % 100);
+            if !valid_date(month, day) { return None; }
+            let seq: u32 = seq.parse().ok()?;
+            if seq == 0 { return None; }
+            Some((year, month, day, 1, seq))
+        }
+        [date, seq] => {
+            if date.len() != 8 || !digits(date) || !digits(seq) { return None; }
+            let year: u32 = date[0..4].parse().ok()?;
+            let month: u32 = date[4..6].parse().ok()?;
+            let day: u32 = date[6..8].parse().ok()?;
+            if !valid_date(month, day) { return None; }
+            let seq: u32 = seq.parse().ok()?;
+            if seq == 0 { return None; }
+            Some((year, month, day, 0, seq))
+        }
+        _ => None,
+    }
 }
 
 pub fn is_newer(latest: &str, current: &str) -> bool {
@@ -256,34 +280,42 @@ mod tests {
 
     #[test]
     fn version_parse_and_compare() {
-        assert_eq!(parse_ver("20270102.1"), Some((20270102, 1)));
-        assert_eq!(parse_ver("v20270102.12"), Some((20270102, 12)));
-        assert_eq!(parse_ver("20270102.0"), None);
+        assert_eq!(parse_ver("2027.102.1"), Some((2027, 1, 2, 1, 1)));
+        assert_eq!(parse_ver("v2027.1102.12"), Some((2027, 11, 2, 1, 12)));
+        assert_eq!(parse_ver("2027.1231.3"), Some((2027, 12, 31, 1, 3)));
+        assert_eq!(parse_ver("2027.102.0"), None);
+        assert_eq!(parse_ver("2027.132.1"), None);
+        assert_eq!(parse_ver("2027.100.1"), None);
         assert_eq!(parse_ver("2.0.4"), None);
-        assert!(is_newer("20270102.2", "20270102.1"));
-        assert!(!is_newer("20270102.1", "20270102.1"));
-        assert!(!is_newer("20270101.9", "20270102.1"));
-        assert!(is_newer("20270103.1", "20270102.9"));
-        assert!(!is_newer("garbage", "20270102.1"));
+        assert_eq!(parse_ver("20270102.1"), Some((2027, 1, 2, 0, 1)));
+        assert!(is_newer("2027.102.2", "2027.102.1"));
+        assert!(!is_newer("2027.102.1", "2027.102.1"));
+        assert!(!is_newer("2027.101.9", "2027.102.1"));
+        assert!(is_newer("2027.103.1", "2027.102.9"));
+        assert!(is_newer("2027.1102.1", "2027.102.9"));
+        assert!(is_newer("2027.102.1", "20270102.9"));
+        assert!(!is_newer("20270102.9", "2027.102.1"));
+        assert!(is_newer("20270103.1", "2027.102.9"));
+        assert!(!is_newer("garbage", "2027.102.1"));
     }
 
     #[test]
     fn picks_fpk_asset_only_from_github() {
         let rel = json!({
-            "tag_name": "v20270102.2",
+            "tag_name": "v2027.102.2",
             "assets": [
-                {"name": "cloudflared-20270102.2.fpk.sha256", "browser_download_url": "https://github.com/x/y/releases/download/v20270102.2/cloudflared-20270102.2.fpk.sha256", "size": 80},
-                {"name": "cloudflared-20270102.2.fpk", "browser_download_url": "https://github.com/x/y/releases/download/v20270102.2/cloudflared-20270102.2.fpk", "size": 22546460}
+                {"name": "cloudflared-2027.102.2.fpk.sha256", "browser_download_url": "https://github.com/x/y/releases/download/v2027.102.2/cloudflared-2027.102.2.fpk.sha256", "size": 80},
+                {"name": "cloudflared-2027.102.2.fpk", "browser_download_url": "https://github.com/x/y/releases/download/v2027.102.2/cloudflared-2027.102.2.fpk", "size": 22546460}
             ]
         });
         let (name, url, size) = pick_asset(&rel).expect("asset");
-        assert_eq!(name, "cloudflared-20270102.2.fpk");
+        assert_eq!(name, "cloudflared-2027.102.2.fpk");
         assert!(url.starts_with("https://github.com/"));
         assert_eq!(size, 22546460);
-        let d = describe(&rel, "20270102.1");
+        let d = describe(&rel, "2027.102.1");
         assert_eq!(d["hasUpdate"], json!(true));
         assert_eq!(d["canDownload"], json!(true));
-        let bad = json!({"tag_name": "v20270102.2", "assets": [{"name": "../x.fpk", "browser_download_url": "https://github.com/x", "size": 1}]});
+        let bad = json!({"tag_name": "v2027.102.2", "assets": [{"name": "../x.fpk", "browser_download_url": "https://github.com/x", "size": 1}]});
         assert!(pick_asset(&bad).is_none());
     }
 

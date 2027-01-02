@@ -138,8 +138,9 @@ pub fn run_args(p: &Paths, t: &Tunnel, s: &Settings) -> Vec<String> {
     a.extend(global_args(s));
     match t.kind.as_str() {
         "token" => {
+            // The token is handed to cloudflared through TUNNEL_TOKEN (see
+            // supervisor::run_tunnel), never through argv where /proc exposes it.
             a.push("run".into());
-            a.push("--token".into()); a.push(t.token.clone());
         }
         "quick" => {
             a.push("--url".into()); a.push(t.target.clone());
@@ -270,7 +271,8 @@ mod tests {
         let s = Settings::default();
         let token = Tunnel { kind: "token".into(), token: "tok".into(), extra_args: "--grace-period 5s".into(), ..Tunnel::default() };
         let a = run_args(&p, &token, &s);
-        assert_eq!(a, vec!["tunnel", "--no-autoupdate", "--loglevel", "info", "run", "--token", "tok", "--grace-period", "5s"]);
+        assert_eq!(a, vec!["tunnel", "--no-autoupdate", "--loglevel", "info", "run", "--grace-period", "5s"]);
+        assert!(!a.iter().any(|x| x.contains("tok")), "token must not be in argv");
         let quick = Tunnel { kind: "quick".into(), target: "http://localhost:8080".into(), ..Tunnel::default() };
         assert_eq!(run_args(&p, &quick, &s), vec!["tunnel", "--no-autoupdate", "--loglevel", "info", "--url", "http://localhost:8080"]);
         let local = Tunnel { id: "t_l".into(), kind: "local".into(), tunnel_name: "my-tunnel".into(), ..Tunnel::default() };

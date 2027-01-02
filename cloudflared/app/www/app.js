@@ -244,6 +244,15 @@ function applySnapshot(snap) {
   Object.keys(state.logs).forEach((id) => { if (!ids.has(id)) { delete state.logs[id]; delete state.logSeq.tunnel[id]; delete state.logInit.tunnel[id]; } });
   if (prevAccount.status === 'waiting' && state.account.loggedIn) toast('登录成功，证书已保存到本机');
   else if (prevAccount.status === 'waiting' && state.account.status === 'idle' && state.account.error) toast(state.account.error, 'err');
+  if (prevAccount.status === 'waiting' && state.account.loggedIn && wizardDraft) {
+    const d = wizardDraft; wizardDraft = null;
+    if (d && d.kind === 'wizard') {
+      d.cloudMode = state.account.remote.length ? 'existing' : 'new';
+      d.errors = {}; d.submitError = '';
+      state.ui.modal = d;
+      renderModal();
+    }
+  }
   updateDirtyUI();
   scheduleRender();
 }
@@ -974,9 +983,47 @@ function formFromTunnel(t) {
 }
 function openWizard(type, editingId) {
   const editing = editingId ? findTunnel(editingId) : null;
+  const t = editing ? editing.type : (type || null);
+  const cm = t === 'local' && !editing ? (state.account.loggedIn && state.account.remote.length ? 'existing' : 'new') : null;
   state.ui.menu = null;
-  state.ui.modal = { kind: 'wizard', step: editing ? 2 : 1, type: editing ? editing.type : (type || null), editingId: editing ? editing.id : null, form: editing ? formFromTunnel(editing) : (type ? defaultForm(type) : defaultForm('token')), errors: {} };
+  wizardDraft = null;
+  state.ui.modal = { kind: 'wizard', step: editing ? 2 : 1, type: t, editingId: editing ? editing.id : null, form: editing ? formFromTunnel(editing) : (type ? defaultForm(type) : defaultForm('token')), errors: {}, cloudMode: cm, submitError: '' };
   renderModal();
+}
+let wizardDraft = null;
+function wizardIsDirty(m) {
+  if (!m || m.kind !== 'wizard' || m.editingId || !m.form) return false;
+  const f = m.form;
+  if (String(f.name || '').trim() || String(f.newTunnelName || '').trim() || String(f.token || '').trim() || String(f.configFile || '').trim() || String(f.note || '').trim() || String(f.extraArgs || '').trim()) return true;
+  if ((f.ingress || []).some((r) => String(r.hostname || '').trim() || String(r.service || '').trim())) return true;
+  if (m.type === 'quick' && f.target && (String(f.target.host || '') !== '127.0.0.1' || String(f.target.port || '') !== '3000')) return true;
+  return false;
+}
+function dismissModal() {
+  const m = state.ui.modal;
+  if (!m) return;
+  if (m.kind === 'confirm') { if (m.onNo) m.onNo(); else closeModal(); return; }
+  if (m.kind === 'wizard') {
+    if (m.submitting) return;
+    if (wizardIsDirty(m)) {
+      const prev = m;
+      openConfirm({ title: '放弃未保存的内容？', confirmLabel: '放弃并关闭', danger: true, html: '关闭后，当前填写的隧道配置将丢失。', onYes: () => closeModal(), onNo: () => { state.ui.modal = prev; renderModal(); } });
+      return;
+    }
+  }
+  closeModal();
+}
+function focusWizard(sel) { requestAnimationFrame(() => { const el = document.querySelector('#modal-root ' + (sel || '[data-autofocus]')); if (el && el.focus) el.focus(); }); }
+function focusFirstError() {
+  requestAnimationFrame(() => {
+    const el = document.querySelector('#modal-root .is-invalid') || document.querySelector('#modal-root .ferr') || document.querySelector('#modal-root .form-error');
+    if (!el) return;
+    const field = el.closest('.field') || el.closest('.cloud-login') || el;
+    field.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const inp = field.querySelector('input, select, textarea');
+    if (inp && inp.focus) inp.focus({ preventScroll: true });
+    else if (field.focus) field.focus({ preventScroll: true });
+  });
 }
 function openConfirm(opts) {
   state.ui.menu = null;
@@ -988,12 +1035,17 @@ function renderModal() {
   const root = document.getElementById('modal-root');
   const m = state.ui.modal;
   if (!m) { root.innerHTML = ''; document.body.style.overflow = ''; return; }
+  const wasOpen = !!root.firstElementChild;
   document.body.style.overflow = 'hidden';
   if (m.kind === 'confirm') {
-    root.innerHTML = '<div class="modal-backdrop" data-action="backdrop"><div class="modal modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="cf-title"><div class="modal-head"><div><div class="modal-title" id="cf-title">' + esc(m.title) + '</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body"><div class="confirm-text">' + m.html + '</div></div><div class="modal-foot"><span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn ' + (m.danger ? 'btn-danger' : 'btn-primary') + '" data-action="confirm-yes">' + esc(m.confirmLabel || '确定') + '</button></div></div></div>';
+    root.innerHTML = '<div class="modal-backdrop" data-action="backdrop"><div class="modal modal-sm" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="cf-title"><div class="modal-head"><div><div class="modal-title" id="cf-title">' + esc(m.title) + '</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body"><div class="confirm-text">' + m.html + '</div></div><div class="modal-foot"><span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn ' + (m.danger ? 'btn-danger' : 'btn-primary') + '" data-action="confirm-yes">' + esc(m.confirmLabel || '确定') + '</button></div></div></div>';
+    root.querySelectorAll('.is-invalid').forEach((el) => el.setAttribute('aria-invalid', 'true'));
+    if (!wasOpen) focusWizard('.modal');
     return;
   }
   root.innerHTML = wizardHtml(m);
+  root.querySelectorAll('.is-invalid').forEach((el) => el.setAttribute('aria-invalid', 'true'));
+  if (!wasOpen) focusWizard('[data-autofocus]');
 }
 function wizardStepsHtml(m) {
   const s1 = m.step > 1 ? 'is-done' : 'is-on';
@@ -1006,40 +1058,50 @@ function wizardHtml(m) {
       const t = TYPE_META[k];
       return '<button type="button" class="type ' + (m.type === k ? 'is-on' : '') + '" data-action="wizard-type" data-type="' + k + '" aria-pressed="' + (m.type === k) + '"><span class="type-ico">' + ic(t.icon) + '</span><span style="min-width:0"><span class="type-title">' + t.label + '<span class="type-tag">' + t.tag + '</span></span><span class="type-desc" style="display:block">' + t.desc + '</span></span><span class="type-check">' + ic('check') + '</span></button>';
     }).join('');
-    return '<div class="modal-backdrop" data-action="backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="wz-title"><div class="modal-head"><div><div class="modal-title" id="wz-title">新建隧道</div><div class="modal-desc">先选择隧道类型。不同类型对应不同的配置方式，创建后类型不可更改。</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body">' + wizardStepsHtml(m) + '<div class="types">' + types + '</div></div><div class="modal-foot"><span class="fhelp">不确定选哪种？Token 隧道适合长期运行，快速隧道适合临时演示。</span><span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn btn-primary" data-action="wizard-next"' + (m.type ? '' : ' disabled') + '>下一步' + ic('arrow-right') + '</button></div></div></div>';
+    return '<div class="modal-backdrop" data-action="backdrop"><div class="modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="wz-title"><div class="modal-head"><div><div class="modal-title" id="wz-title">新建隧道</div><div class="modal-desc">选择隧道类型，创建后不可更改。</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body">' + wizardStepsHtml(m) + '<div class="types">' + types + '</div></div><div class="modal-foot"><span class="fhelp">不确定？长期使用选 Token，临时演示选快速隧道。</span><span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn btn-primary" data-action="wizard-next"' + (m.type ? '' : ' disabled') + '>下一步' + ic('arrow-right') + '</button></div></div></div>';
   }
   const type = m.type, f = m.form, err = m.errors || {};
   const editing = !!m.editingId;
   const meta = TYPE_META[type];
-  const errHtml = (key) => err[key] ? '<div class="ferr">' + ic('triangle-alert') + esc(err[key]) + '</div>' : '';
+  const errHtml = (key) => err[key] ? '<div class="ferr" role="alert">' + ic('triangle-alert') + esc(err[key]) + '</div>' : '';
   const inv = (key) => err[key] ? ' is-invalid' : '';
   const label = (text, opt) => '<label class="flabel">' + text + (opt ? '<span class="opt">' + opt + '</span>' : '') + '</label>';
   let fields = '';
   if (type === 'local') {
     const remoteOptions = state.account.remote.map((r) => '<option value="' + esc(r.name) + '"' + (f.tunnelName === r.name ? ' selected' : '') + '>' + esc(r.name) + ' · ' + esc(r.id.slice(0, 8)) + '…</option>').join('');
-    const rules = f.ingress.map((r, i) => '<div class="rule"><div class="rule-head"><span class="idx"><span class="n">' + (i + 1) + '</span>入站规则</span>' + (f.ingress.length > 1 ? '<button type="button" class="iconbtn is-danger" data-action="remove-rule" data-idx="' + i + '" title="删除规则" aria-label="删除规则 ' + (i + 1) + '">' + ic('trash') + '</button>' : '') + '</div>' +
-      '<div class="rule-grid"><div class="field">' + label('公网主机名', i === 0 ? '必填' : '') + '<input class="input is-mono' + inv('rule' + i + '-hostname') + '" data-wf="rule-host" data-idx="' + i + '" value="' + esc(r.hostname) + '" placeholder="photos.example.com" spellcheck="false" autocomplete="off">' + errHtml('rule' + i + '-hostname') + '</div>' +
-      '<div class="field">' + label('本地服务地址', i === 0 ? '必填' : '') + '<input class="input is-mono' + inv('rule' + i + '-service') + '" data-wf="rule-service" data-idx="' + i + '" value="' + esc(r.service) + '" placeholder="http://127.0.0.1:5666" spellcheck="false" autocomplete="off">' + errHtml('rule' + i + '-service') + '</div></div></div>').join('');
-    const cloudField = editing
-      ? '<div class="field">' + label('关联的云端隧道') + '<input class="input is-mono" value="' + esc(f.tunnelName || '—') + '" disabled>' + '<div class="fhelp">云端隧道在创建后不可更换。如需使用其他隧道，请新建一条本地管理隧道。</div></div>'
-      : '<div class="field">' + label('关联的云端隧道', '二选一') + '<div class="selectwrap"><select class="select' + inv('tunnelName') + '" data-wf="tunnelName"><option value=""' + (f.tunnelName ? '' : ' selected') + '>' + (state.account.remote.length ? '选择 Cloudflare 账号下的隧道…' : '账号下暂无隧道，可在下方新建') + '</option>' + remoteOptions + '</select>' + ic('chevron-down') + '</div>' + errHtml('tunnelName') +
-        '<div class="fhelp">选择已有隧道，凭据使用该隧道的 <span class="mono" style="font-size:11.5px">&lt;UUID&gt;.json</span>。</div>' +
-        '<div style="margin-top:10px"><input class="input is-mono' + inv('newTunnelName') + '" data-wf="newTunnelName" value="' + esc(f.newTunnelName || '') + '" placeholder="或输入新隧道名称，例如 nas-home" maxlength="64" spellcheck="false" autocomplete="off">' + errHtml('newTunnelName') + '<div class="fhelp">填写后将由 cloudflared 在 Cloudflare 账号中自动创建该隧道（优先于上方选择）。还没有登录？<a class="link" href="#/account" data-action="goto-account">前往账号页登录</a>。</div></div></div>';
+    const rules = f.ingress.map((r, i) => '<div class="rule"><div class="rule-head"><span class="idx"><span class="n">' + (i + 1) + '</span>入站规则</span><button type="button" class="iconbtn is-danger" data-action="remove-rule" data-idx="' + i + '" title="' + (f.ingress.length > 1 ? '删除规则' : '清空规则') + '" aria-label="' + (f.ingress.length > 1 ? '删除规则 ' : '清空规则 ') + (i + 1) + '">' + ic('trash') + '</button></div>' +
+      '<div class="rule-grid"><div class="field">' + label('公网主机名', '必填') + '<input class="input is-mono' + inv('rule' + i + '-hostname') + '" data-wf="rule-host" data-idx="' + i + '" value="' + esc(r.hostname) + '" placeholder="nas.example.com" spellcheck="false" autocomplete="off">' + errHtml('rule' + i + '-hostname') + '</div>' +
+      '<div class="field">' + label('本地服务地址', '必填') + '<input class="input is-mono' + inv('rule' + i + '-service') + '" data-wf="rule-service" data-idx="' + i + '" value="' + esc(r.service) + '" placeholder="http://192.168.1.10:5666" spellcheck="false" autocomplete="off">' + errHtml('rule' + i + '-service') + '</div></div></div>').join('');
+    let cloudField = '';
+    if (editing) {
+      cloudField = '<div class="field">' + label('Cloudflare 隧道') + '<input class="input is-mono" value="' + esc(f.tunnelName || '—') + '" disabled>' + '<div class="fhelp">云端隧道创建后不可更换；如需使用其他隧道，请新建一条本地管理隧道。</div></div>';
+    } else if (!state.account.loggedIn) {
+      cloudField = '<div class="cloud-login' + inv('tunnelName') + '"><div class="cloud-login-ico">' + ic('cloud') + '</div><div class="cloud-login-main"><div class="cloud-login-title">先登录 Cloudflare 账号</div><div class="fhelp">登录后可以选择已有隧道，或新建一条云端隧道。已填写的内容会自动保留。</div>' + errHtml('tunnelName') + '</div><button type="button" class="btn btn-primary btn-sm" data-action="goto-account">' + ic('cloud') + '前往登录</button></div>';
+    } else {
+      const mode = m.cloudMode === 'new' ? 'new' : 'existing';
+      const tabs = '<div class="cloud-mode" role="group" aria-label="Cloudflare 隧道来源"><button type="button" class="' + (mode === 'existing' ? 'is-on' : '') + '" data-action="wizard-cloud-mode" data-mode="existing" aria-pressed="' + (mode === 'existing') + '">使用已有隧道</button><button type="button" class="' + (mode === 'new' ? 'is-on' : '') + '" data-action="wizard-cloud-mode" data-mode="new" aria-pressed="' + (mode === 'new') + '">新建隧道</button></div>';
+      let body = '';
+      if (mode === 'existing') {
+        body = '<div class="selectwrap"><select class="select' + inv('tunnelName') + '" data-wf="tunnelName"><option value=""' + (f.tunnelName ? '' : ' selected') + '>' + (state.account.remote.length ? '选择 Cloudflare 账号下的隧道…' : '账号下暂无隧道，请切换到「新建隧道」') + '</option>' + remoteOptions + '</select>' + ic('chevron-down') + '</div>' + errHtml('tunnelName') + '<div class="fhelp">凭据使用该隧道的 <span class="mono" style="font-size:11.5px">&lt;UUID&gt;.json</span>，创建后不可更换。</div>';
+      } else {
+        body = '<input class="input is-mono' + inv('newTunnelName') + '" data-wf="newTunnelName" value="' + esc(f.newTunnelName || '') + '" placeholder="例如 nas-home" maxlength="64" spellcheck="false" autocomplete="off">' + errHtml('newTunnelName') + '<div class="fhelp">将在 Cloudflare 账号中自动创建同名隧道，名称最长 64 个字符，创建后不可更换。</div>';
+      }
+      cloudField = '<div class="field">' + label('Cloudflare 隧道', '必填') + tabs + body + '</div>';
+    }
     fields = '<div class="form-grid">' +
-      '<div class="field">' + label('隧道名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" value="' + esc(f.name) + '" placeholder="例如 nas-home" maxlength="80" autocomplete="off">' + errHtml('name') + '<div class="fhelp">仅用于在本机识别这条隧道，可随时修改。</div></div>' +
+      '<div class="field">' + label('本机名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" data-autofocus value="' + esc(f.name) + '" placeholder="例如 nas-home" maxlength="80" autocomplete="off">' + errHtml('name') + '<div class="fhelp">仅在本机显示，用来区分不同隧道，可随时修改。</div></div>' +
       cloudField +
-      '<div class="section-label">入站规则</div>' +
+      '<div class="section-label"><span>入站规则</span><span class="section-count">' + f.ingress.length + ' 条</span></div>' +
       '<div class="rules">' + rules + '</div>' +
-      '<button type="button" class="btn-dashed" data-action="add-rule">' + ic('plus') + '添加一条规则</button>' + errHtml('rules') +
-      '<div class="form-row"><div class="field">' + label('兜底规则') + '<div class="selectwrap"><select class="select" data-wf="catchAll"><option value="http_status:404"' + (f.catchAll === 'http_status:404' ? ' selected' : '') + '>返回 HTTP 404（推荐）</option><option value="http_status:503"' + (f.catchAll === 'http_status:503' ? ' selected' : '') + '>返回 HTTP 503</option><option value="http_status:502"' + (f.catchAll === 'http_status:502' ? ' selected' : '') + '>返回 HTTP 502</option></select>' + ic('chevron-down') + '</div><div class="fhelp">未命中任何规则的请求如何处理。</div></div>' +
-      '<div class="field">' + label('自动 DNS 路由') + '<div class="switchrow" style="padding:8px 12px"><div><div class="flabel" style="font-weight:550">自动添加 CNAME</div><div class="fhelp">保存后在 Cloudflare 创建或修复指向隧道的记录</div></div><label class="switch"><input type="checkbox" data-wf="autoDns"' + (f.autoDns ? ' checked' : '') + ' aria-label="自动 DNS 路由"><span class="track"></span></label></div></div></div>' +
-      '<div class="form-row"><div class="switchrow"><div><div class="flabel">开机自启</div><div class="fhelp">fnOS 启动或应用更新后自动运行</div></div><label class="switch"><input type="checkbox" data-wf="autoStart"' + (f.autoStart ? ' checked' : '') + ' aria-label="开机自启"><span class="track"></span></label></div>' +
-      '</div>' +
-      '<details class="details"><summary>' + ic('chevron-right') + '高级选项</summary><div class="details-body"><div class="field">' + label('备注') + '<input class="input" data-wf="note" value="' + esc(f.note) + '" placeholder="例如：家庭相册与 NAS 面板" maxlength="80"></div><div class="field">' + label('额外参数') + '<input class="input is-mono" data-wf="extraArgs" value="' + esc(f.extraArgs) + '" placeholder="--edge-ip-version 4" spellcheck="false"></div></div></details>' +
+      '<button type="button" class="btn-dashed" data-action="add-rule">' + ic('plus') + '添加入站规则</button>' + errHtml('rules') +
+      '<div class="form-row"><div class="field">' + label('兜底规则') + '<div class="selectwrap"><select class="select" data-wf="catchAll"><option value="http_status:404"' + (f.catchAll === 'http_status:404' ? ' selected' : '') + '>返回 HTTP 404（推荐）</option><option value="http_status:503"' + (f.catchAll === 'http_status:503' ? ' selected' : '') + '>返回 HTTP 503</option><option value="http_status:502"' + (f.catchAll === 'http_status:502' ? ' selected' : '') + '>返回 HTTP 502</option></select>' + ic('chevron-down') + '</div><div class="fhelp">未命中任何入站规则的请求统一返回此状态码。</div></div>' +
+      '<div class="switchrow"><div><div class="flabel">自动 DNS 路由</div><div class="fhelp">保存后在 Cloudflare 创建或修复指向隧道的 CNAME 记录</div></div><label class="switch"><input type="checkbox" data-wf="autoDns"' + (f.autoDns ? ' checked' : '') + ' aria-label="自动 DNS 路由"><span class="track"></span></label></div></div>' +
+      '<div class="switchrow"><div><div class="flabel">开机自启</div><div class="fhelp">fnOS 启动或应用更新后自动运行</div></div><label class="switch"><input type="checkbox" data-wf="autoStart"' + (f.autoStart ? ' checked' : '') + ' aria-label="开机自启"><span class="track"></span></label></div>' +
+      '<details class="details"' + (f.note || f.extraArgs ? ' open' : '') + '><summary>' + ic('chevron-right') + '高级选项</summary><div class="details-body"><div class="field">' + label('备注') + '<input class="input" data-wf="note" value="' + esc(f.note) + '" placeholder="例如：家庭相册与 NAS 面板" maxlength="80"></div><div class="field">' + label('额外参数') + '<input class="input is-mono" data-wf="extraArgs" value="' + esc(f.extraArgs) + '" placeholder="--edge-ip-version 4" spellcheck="false"></div></div></details>' +
       '</div>';
   } else if (type === 'token') {
     fields = '<div class="form-grid">' +
-      '<div class="field">' + label('隧道名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" value="' + esc(f.name) + '" placeholder="例如 mc-server" maxlength="80" autocomplete="off">' + errHtml('name') + '<div class="fhelp">仅用于在本机识别这条隧道，可随时修改。</div></div>' +
+      '<div class="field">' + label('本机名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" data-autofocus value="' + esc(f.name) + '" placeholder="例如 mc-server" maxlength="80" autocomplete="off">' + errHtml('name') + '<div class="fhelp">仅在本机显示，用来区分不同隧道，可随时修改。</div></div>' +
       '<div class="field">' + label('隧道 Token', editing ? '已保存' : '必填') + '<textarea class="textarea is-mono' + inv('token') + '" data-wf="token" rows="3" placeholder="' + (editing ? '留空表示不更换 Token' : 'eyJhIjoiNj…（粘贴完整 Token）') + '" spellcheck="false" autocomplete="off">' + (editing ? '' : esc(f.token)) + '</textarea>' + errHtml('token') +
       '<div class="fhelp">在 Cloudflare Zero Trust 控制台 → Networks → Tunnels 创建隧道后复制 Token。Token 只保存在 NAS 本机（<span class="mono" style="font-size:11.5px">0600</span> 权限），不会回显给浏览器。</div>' + (editing && f.tokenPreview ? '<div class="fhelp">当前 Token 预览：<span class="mono" style="font-size:11.5px">' + esc(f.tokenPreview) + '</span></div>' : '') + '</div>' +
       '<div class="route-note">' + ic('info') + '<div>Token 隧道的公网主机名与源站地址在 Cloudflare 云端配置，本机不保存入站规则。应用会根据日志识别源站异常并显示在概览中。</div></div>' +
@@ -1050,7 +1112,7 @@ function wizardHtml(m) {
   } else if (type === 'quick') {
     const tg = f.target;
     fields = '<div class="form-grid">' +
-      '<div class="field">' + label('隧道名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" value="' + esc(f.name) + '" placeholder="例如 quick-demo" maxlength="80" autocomplete="off">' + errHtml('name') + '</div>' +
+      '<div class="field">' + label('本机名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" data-autofocus value="' + esc(f.name) + '" placeholder="例如 quick-demo" maxlength="80" autocomplete="off">' + errHtml('name') + '</div>' +
       '<div class="field">' + label('本地服务地址', '必填') + '<div class="target-row"><div class="selectwrap"><select class="select" data-wf="target-protocol" aria-label="协议"><option value="http"' + (tg.protocol === 'http' ? ' selected' : '') + '>http://</option><option value="https"' + (tg.protocol === 'https' ? ' selected' : '') + '>https://</option></select>' + ic('chevron-down') + '</div><input class="input is-mono' + inv('targetHost') + '" data-wf="target-host" value="' + esc(tg.host) + '" placeholder="127.0.0.1" spellcheck="false" autocomplete="off" aria-label="主机"><input class="input is-mono num' + inv('targetPort') + '" data-wf="target-port" value="' + esc(tg.port) + '" placeholder="3000" inputmode="numeric" autocomplete="off" aria-label="端口"></div>' + errHtml('targetHost') + errHtml('targetPort') + '<div class="fhelp">cloudflared 会把公网请求转发到这个地址。服务需要监听在 <span class="mono" style="font-size:11.5px">127.0.0.1</span> 或 <span class="mono" style="font-size:11.5px">0.0.0.0</span>。</div></div>' +
       '<div class="route-note">' + ic('zap') + '<div>创建后会立即分配一个 <span class="mono" style="font-size:11.5px">https://*.trycloudflare.com</span> 临时地址，每次重启都会变化，无需 Cloudflare 账号。</div></div>' +
       '<div class="form-row"><div class="switchrow"><div><div class="flabel">开机自启</div><div class="fhelp">fnOS 启动后自动运行（临时地址会变化）</div></div><label class="switch"><input type="checkbox" data-wf="autoStart"' + (f.autoStart ? ' checked' : '') + ' aria-label="开机自启"><span class="track"></span></label></div>' +
@@ -1059,7 +1121,7 @@ function wizardHtml(m) {
       '</div>';
   } else {
     fields = '<div class="form-grid">' +
-      '<div class="field">' + label('隧道名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" value="' + esc(f.name) + '" placeholder="例如 custom-tunnel" maxlength="80" autocomplete="off">' + errHtml('name') + '</div>' +
+      '<div class="field">' + label('本机名称', '必填') + '<input class="input' + inv('name') + '" data-wf="name" data-autofocus value="' + esc(f.name) + '" placeholder="例如 custom-tunnel" maxlength="80" autocomplete="off">' + errHtml('name') + '</div>' +
       '<div class="field">' + label('配置文件路径', '必填') + '<input class="input is-mono' + inv('configFile') + '" data-wf="configFile" value="' + esc(f.configFile) + '" placeholder="/var/apps/cloudflared/var/tunnels/xxx/config.yml" spellcheck="false" autocomplete="off">' + errHtml('configFile') + '<div class="fhelp">使用您自己编写的 cloudflared 配置（ingress、originRequest 等）。应用只负责托管进程、开机自启与查看日志。</div></div>' +
       '<div class="form-row"><div class="switchrow"><div><div class="flabel">开机自启</div><div class="fhelp">fnOS 启动或应用更新后自动运行</div></div><label class="switch"><input type="checkbox" data-wf="autoStart"' + (f.autoStart ? ' checked' : '') + ' aria-label="开机自启"><span class="track"></span></label></div>' +
       '</div>' +
@@ -1068,8 +1130,9 @@ function wizardHtml(m) {
   }
   const title = editing ? '编辑隧道' : '新建隧道';
   const desc = editing ? '修改「' + esc(f.name || '') + '」的配置，保存后生效。' : '填写「' + meta.label + '」的配置信息。';
-  const picked = editing ? '' : '<div class="wizard-picked">' + ic(meta.icon) + '<span>已选择 <b>' + meta.label + '</b> · ' + meta.tag + '</span><span class="spacer" style="flex:1"></span><button type="button" class="link" data-action="wizard-change" style="border:none;background:none;font-size:12.5px;cursor:pointer;padding:0">更换类型</button></div>';
-  return '<div class="modal-backdrop" data-action="backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="wz-title"><div class="modal-head"><div><div class="modal-title" id="wz-title">' + title + '</div><div class="modal-desc">' + desc + '</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body">' + (editing ? '' : wizardStepsHtml(m)) + picked + fields + '</div><div class="modal-foot">' + (editing ? '' : '<button class="btn btn-ghost" data-action="wizard-back">' + ic('arrow-left') + '上一步</button>') + '<span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn btn-primary" data-action="wizard-submit"' + (m.submitting ? ' disabled' : '') + '>' + ic(m.submitting ? 'loader' : (editing ? 'check' : 'plus'), m.submitting ? 'spin' : '') + (m.submitting ? (editing ? '正在保存…' : '正在创建…') : (editing ? '保存更改' : '创建隧道')) + '</button></div></div></div>';
+  const picked = editing ? '' : '<div class="wizard-picked">' + ic(meta.icon) + '<span><b>' + meta.label + '</b><span class="picked-tag">' + meta.tag + '</span></span><span class="spacer" style="flex:1"></span><button type="button" class="btn btn-outline btn-sm wizard-change" data-action="wizard-change">更换类型</button></div>';
+  const submitErr = m.submitError ? '<div class="form-error" role="alert">' + ic('triangle-alert') + '<div>' + esc(m.submitError) + '</div></div>' : '';
+  return '<div class="modal-backdrop" data-action="backdrop"><div class="modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="wz-title"><div class="modal-head"><div><div class="modal-title" id="wz-title">' + title + '</div><div class="modal-desc">' + desc + '</div></div><button class="iconbtn" data-action="modal-close" aria-label="关闭">' + ic('x') + '</button></div><div class="modal-body">' + (editing ? '' : wizardStepsHtml(m)) + picked + submitErr + fields + '</div><div class="modal-foot">' + (editing ? '' : '<button class="btn btn-ghost" data-action="wizard-back">' + ic('arrow-left') + '上一步</button>') + '<span class="spacer"></span><button class="btn btn-ghost" data-action="modal-close">取消</button><button class="btn btn-primary" data-action="wizard-submit"' + (m.submitting ? ' disabled aria-busy="true"' : '') + '>' + ic(m.submitting ? 'loader' : (editing ? 'check' : 'plus'), m.submitting ? 'spin' : '') + (m.submitting ? (editing ? '正在保存…' : '正在创建…') : (editing ? '保存更改' : '创建隧道')) + '</button></div></div></div>';
 }
 
 
@@ -1189,30 +1252,32 @@ function updateWizardField(el) {
     case 'target-host': f.target.host = v; break;
     case 'target-port': f.target.port = v; break;
   }
+  if (m.submitError) m.submitError = '';
   const ek = k === 'rule-host' ? 'rule' + el.dataset.idx + '-hostname' : k === 'rule-service' ? 'rule' + el.dataset.idx + '-service' : k === 'target-host' ? 'targetHost' : k === 'target-port' ? 'targetPort' : k;
+  if (m.errors && (k === 'tunnelName' || k === 'newTunnelName')) { delete m.errors.tunnelName; delete m.errors.newTunnelName; }
   if (m.errors && m.errors[ek]) { delete m.errors[ek]; el.classList.remove('is-invalid'); const fe = el.parentElement.querySelector('.ferr'); if (fe) fe.remove(); }
 }
 function validateWizard(m) {
   const f = m.form, e = {};
   const name = (f.name || '').trim();
-  if (!name) e.name = '请填写隧道名称';
-  else if (name.length > 80) e.name = '隧道名称不能超过 80 个字符';
+  if (!name) e.name = '请填写本机名称';
+  else if (name.length > 80) e.name = '本机名称不能超过 80 个字符';
   if (m.type === 'local') {
     const editing = !!m.editingId;
     if (!editing) {
       if (!state.account.loggedIn) e.tunnelName = '请先登录 Cloudflare 账号';
-      else {
+      else if (m.cloudMode === 'new') {
         const nn = (f.newTunnelName || '').trim();
-        if (nn) { if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(nn)) e.newTunnelName = '新隧道名称只能包含字母、数字、点、下划线和短横线，且以字母或数字开头（最多 64 个字符）'; }
-        else if (!f.tunnelName) e.tunnelName = '请选择要关联的云端隧道，或填写一个新隧道名称';
-      }
+        if (!nn) e.newTunnelName = '请填写新隧道名称';
+        else if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(nn)) e.newTunnelName = '新隧道名称只能包含字母、数字、点、下划线和短横线，且以字母或数字开头（最多 64 个字符）';
+      } else if (!f.tunnelName) e.tunnelName = '请选择 Cloudflare 隧道';
     }
     if (!f.ingress.length) e.rules = '至少需要一条入站规则';
     f.ingress.forEach((r, i) => {
       const host = (r.hostname || '').trim();
       const svc = (r.service || '').trim();
       if (!host) e['rule' + i + '-hostname'] = '请填写公网主机名';
-      else if (!/^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/.test(host)) e['rule' + i + '-hostname'] = '主机名格式不正确，例如 photos.example.com 或 *.example.com';
+      else if (!/^(\*\.)?([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/.test(host)) e['rule' + i + '-hostname'] = '主机名格式不正确，例如 nas.example.com 或 *.example.com';
       if (!svc) e['rule' + i + '-service'] = '请填写本地服务地址';
       else if (!/^(https?|tcp|ssh|rdp|smb|unix):\/\/.+|^(https?|tcp|ssh|rdp|smb|unix):.+|^(ws|wss):\/\/.+|^[A-Za-z0-9.\-\[\]]+:\d{1,5}(\/.*)?$/i.test(svc)) e['rule' + i + '-service'] = '地址需以 http://、https://、tcp:// 等协议开头，或为 host:port';
     });
@@ -1238,8 +1303,7 @@ function wizardPayload(m) {
     p.catchAll = f.catchAll || 'http_status:404';
     p.autoDns = !!f.autoDns;
     if (!m.editingId) {
-      const nn = (f.newTunnelName || '').trim();
-      if (nn) p.tunnelName = nn;
+      if (m.cloudMode === 'new') p.tunnelName = (f.newTunnelName || '').trim();
       else {
         p.tunnelName = f.tunnelName;
         const remote = (state.account.remote || []).find((r) => r.name === f.tunnelName);
@@ -1262,9 +1326,10 @@ async function submitWizard() {
   const m = state.ui.modal;
   if (!m || m.kind !== 'wizard' || m.submitting) return;
   const errors = validateWizard(m);
-  if (Object.keys(errors).length) { m.errors = errors; renderModal(); return; }
+  if (Object.keys(errors).length) { m.errors = errors; m.submitError = ''; renderModal(); focusFirstError(); return; }
   const payload = wizardPayload(m);
   const name = payload.name;
+  m.errors = {}; m.submitError = '';
   m.submitting = true;
   renderModal();
   if (m.editingId) {
@@ -1278,7 +1343,8 @@ async function submitWizard() {
       toast('已保存「' + name + '」的更改');
     } catch (e) {
       m.submitting = false;
-      if (state.ui.modal === m) renderModal();
+      m.submitError = e.message || '保存失败';
+      if (state.ui.modal === m) { renderModal(); focusFirstError(); }
       toast(e.message || '保存失败', 'err');
     }
     return;
@@ -1288,7 +1354,8 @@ async function submitWizard() {
     created = await api('tunnels', { method: 'POST', body: { ...payload, type: m.type } });
   } catch (e) {
     m.submitting = false;
-    if (state.ui.modal === m) renderModal();
+    m.submitError = e.message || '创建失败';
+    if (state.ui.modal === m) { renderModal(); focusFirstError(); }
     toast(e.message || '创建失败', 'err');
     return;
   }
@@ -1534,17 +1601,18 @@ const actions = {
     });
   },
   'account-new'() { openWizard('local', null); },
-  'modal-close'() { const m = state.ui.modal; if (m && m.kind === 'wizard' && m.submitting) return; closeModal(); },
-  backdrop(el, e) { const m = state.ui.modal; if (e.target === el && !(m && m.kind === 'wizard' && m.submitting)) closeModal(); },
-  'confirm-yes'() { const m = state.ui.modal; if (m && m.kind === 'confirm' && m.onYes) m.onYes(); },
-  'wizard-type'(el) { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; if (m.type !== el.dataset.type) { m.type = el.dataset.type; m.form = defaultForm(m.type); m.errors = {}; } renderModal(); },
-  'wizard-next'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || !m.type) return; m.step = 2; m.errors = {}; renderModal(); },
-  'wizard-back'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.step = 1; m.errors = {}; renderModal(); },
-  'wizard-change'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.step = 1; m.errors = {}; renderModal(); },
-  'add-rule'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.form.ingress.push({ hostname: '', service: '', noTLSVerify: false }); renderModal(); const inputs = document.querySelectorAll('[data-wf="rule-host"]'); if (inputs.length) inputs[inputs.length - 1].focus(); },
-  'remove-rule'(el) { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; const i = Number(el.dataset.idx); m.form.ingress.splice(i, 1); if (!m.form.ingress.length) m.form.ingress.push({ hostname: '', service: '', noTLSVerify: false }); m.errors = {}; renderModal(); },
+  'modal-close'() { dismissModal(); },
+  backdrop(el, e) { if (e.target === el) dismissModal(); },
+  'confirm-yes'() { const m = state.ui.modal; if (m && m.kind === 'confirm') { if (m.onYes) m.onYes(); else closeModal(); } },
+  'wizard-type'(el) { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; if (m.type !== el.dataset.type) { m.type = el.dataset.type; m.form = defaultForm(m.type); m.errors = {}; m.submitError = ''; m.cloudMode = m.type === 'local' && !m.editingId ? (state.account.loggedIn && state.account.remote.length ? 'existing' : 'new') : null; } renderModal(); },
+  'wizard-next'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || !m.type) return; m.step = 2; m.errors = {}; m.submitError = ''; renderModal(); focusWizard('[data-wf="name"]'); },
+  'wizard-back'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.step = 1; m.errors = {}; m.submitError = ''; renderModal(); focusWizard('.type.is-on'); },
+  'wizard-change'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.step = 1; m.errors = {}; m.submitError = ''; renderModal(); focusWizard('.type.is-on'); },
+  'wizard-cloud-mode'(el) { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.cloudMode = el.dataset.mode === 'new' ? 'new' : 'existing'; delete m.errors.tunnelName; delete m.errors.newTunnelName; m.submitError = ''; renderModal(); focusWizard(m.cloudMode === 'new' ? '[data-wf="newTunnelName"]' : '[data-wf="tunnelName"]'); },
+  'add-rule'() { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; m.form.ingress.push({ hostname: '', service: '', noTLSVerify: false }); m.errors = {}; m.submitError = ''; renderModal(); const inputs = document.querySelectorAll('[data-wf="rule-host"]'); if (inputs.length) inputs[inputs.length - 1].focus(); },
+  'remove-rule'(el) { const m = state.ui.modal; if (!m || m.kind !== 'wizard' || m.submitting) return; const i = Number(el.dataset.idx); m.form.ingress.splice(i, 1); if (!m.form.ingress.length) m.form.ingress.push({ hostname: '', service: '', noTLSVerify: false }); m.errors = {}; m.submitError = ''; renderModal(); const inputs = document.querySelectorAll('[data-wf="rule-host"]'); if (inputs[i] ) inputs[i].focus(); else if (inputs.length) inputs[inputs.length - 1].focus(); },
   'wizard-submit'() { submitWizard(); },
-  'goto-account'() { closeModal(); if (state.route.name === 'account') rerender(); else location.hash = '#/account'; },
+  'goto-account'() { const m = state.ui.modal; if (m && m.kind === 'wizard' && m.type === 'local' && !m.editingId) wizardDraft = m; closeModal(); if (state.route.name === 'account') rerender(); else location.hash = '#/account'; },
 };
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
@@ -1574,6 +1642,7 @@ document.addEventListener('focusout', () => { setTimeout(() => { if (pendingRend
 window.addEventListener('hashchange', () => {
   state.route = parseRoute();
   state.ui.menu = null;
+  if (!/^#\/account/.test(location.hash || '')) wizardDraft = null;
   state.ui.modal = null;
   renderModal();
   render();
@@ -1581,7 +1650,32 @@ window.addEventListener('hashchange', () => {
   ensureRouteLogs();
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (state.ui.modal) { if (!(state.ui.modal.kind === 'wizard' && state.ui.modal.submitting)) closeModal(); } else if (state.ui.menu) { state.ui.menu = null; render(); } }
+  const m = state.ui.modal;
+  if (e.key === 'Escape') {
+    if (m) { if (!(m.kind === 'wizard' && m.submitting)) dismissModal(); }
+    else if (state.ui.menu) { state.ui.menu = null; render(); }
+    return;
+  }
+  if (!m) return;
+  if (e.key === 'Tab') {
+    const box = document.querySelector('#modal-root .modal');
+    if (!box) return;
+    const list = Array.from(box.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')).filter((el) => el.offsetParent !== null);
+    if (!list.length) { e.preventDefault(); box.focus(); return; }
+    const first = list[0], last = list[list.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    return;
+  }
+  if (e.key === 'Enter' && m.kind === 'wizard' && !m.submitting && !e.isComposing) {
+    const t = e.target;
+    const tag = t && t.tagName;
+    if (tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A' || tag === 'SELECT' || (t && t.closest && t.closest('button, a, summary'))) return;
+    e.preventDefault();
+    if (m.step === 1) { if (m.type) { m.step = 2; m.errors = {}; m.submitError = ''; renderModal(); focusWizard('[data-wf="name"]'); } }
+    else submitWizard();
+  }
 });
 window.addEventListener('resize', () => { if (state.ui.menu) { state.ui.menu = null; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && sseOpened) { refreshSnapshot().catch(() => {}); resyncLogs(); } });

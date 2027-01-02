@@ -8,11 +8,11 @@
 # It exercises the whole install -> start -> status -> config -> uninstall path
 # for real, rather than only syntax-checking the scripts.
 #
-# The service is a static Go binary (target/bin/fncfd). The suite compiles it
-# from ./cmd/fncfd so it always tests the current source, and it replaces the
-# 38MB upstream cloudflared with a stub -- the lifecycle scripts only need it to
-# exist, be executable, answer --version, and stay alive so the token-delivery
-# assertions can inspect its argv and environment.
+# The service is the Rust binary produced by build.sh (cloudflared/app/bin/fncfd).
+# The suite copies it into the scratch layout so it always tests the built
+# working tree, and replaces the 38MB upstream cloudflared with a stub -- the
+# lifecycle scripts only need it to exist, be executable, answer --version, and
+# stay alive so the token-delivery assertions can inspect its argv and environment.
 #
 # This suite drives /proc, ps and Unix sockets, so it only runs on Linux (the
 # NAS). Everywhere else it prints SKIP and exits 0.
@@ -116,23 +116,15 @@ STUB
     chmod 755 "$APPS/target/bin/cloudflared"
 }
 
-# The service is the Go binary. Compile it from source so the suite always
-# tests the working tree; fall back to the binary the build pipeline produced
-# when this host has no Go toolchain (the NAS installs a static binary, so it
-# has no reason to).
+# The service is the Rust binary produced by build.sh. Use it directly so the
+# suite tests the built working tree; run ./build.sh --no-pack --skip-fetch first.
 build_server_binary() {
     local out="$APPS/target/bin/fncfd"
-    if command -v go >/dev/null 2>&1; then
-        if ! (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$out" ./cmd/fncfd); then
-            echo "FATAL: go build ./cmd/fncfd failed" >&2
-            exit 1
-        fi
-    elif [ -x "$SRC/app/bin/fncfd" ]; then
-        cp "$SRC/app/bin/fncfd" "$out"
-    else
-        echo "FATAL: neither a Go toolchain nor a built app/bin/fncfd is available" >&2
+    if [ ! -x "$SRC/app/bin/fncfd" ]; then
+        echo "FATAL: cloudflared/app/bin/fncfd is missing; run ./build.sh --no-pack --skip-fetch first" >&2
         exit 1
     fi
+    cp "$SRC/app/bin/fncfd" "$out"
     chmod 755 "$out"
 }
 
@@ -207,19 +199,18 @@ check "second start exit code" 0 $?
 check "same process kept" "$BEFORE" "$(cat "$TRIM_PKGVAR/server.pid")"
 
 section "gateway API over the unix socket"
-META="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/api/meta)"
-if printf '%s' "$META" | grep -q '"app":"cloudflared"'; then
-    ok "GET /api/meta answered"
-    printf '       %s\n' "$META"
+SNAP="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/api/snapshot)"
+if printf '%s' "$SNAP" | grep -q '"rust":true' && printf '%s' "$SNAP" | grep -q '"version":"'; then
+    ok "GET /api/snapshot answered by the Rust runtime"
 else
-    bad "GET /api/meta returned: $META"
+    bad "GET /api/snapshot returned: $SNAP"
 fi
 
 section "gateway prefix handling"
-PREFIXED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/app/cloudflared/ | grep -o '__CF_BASE__ = "[^"]*"')"
-check "prefixed request injects prefix" '__CF_BASE__ = "/app/cloudflared"' "$PREFIXED"
-ROOTED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/ | grep -o '__CF_BASE__ = "[^"]*"')"
-check "unprefixed request injects empty" '__CF_BASE__ = ""' "$ROOTED"
+PREFIXED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/app/cloudflared/ | grep -o '<base href="[^"]*">')"
+check "prefixed request injects prefix" '<base href="/app/cloudflared/">' "$PREFIXED"
+ROOTED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/ | grep -o '<base href="[^"]*">')"
+check "unprefixed request injects root" '<base href="/">' "$ROOTED"
 
 section "main restart"
 run main restart
@@ -285,11 +276,10 @@ CREATED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" \
 TID="$(printf '%s' "$CREATED" | grep -o '"id":"[^"]*"' | head -n 1 | cut -d'"' -f4)"
 if [ -n "$TID" ]; then ok "token tunnel created ($TID)"; else bad "could not create tunnel: $CREATED"; fi
 
-# autoStart 默认开启：创建响应里就该是 starting，而不是 stopped（否则用户保存后
-# 看到「已停止」，会以为没生效）。
+# Rust 运行时创建后先返回 stopped，由前端紧接着调用 start（POST .../start）。
 case "$CREATED" in
-*'"status":"starting"'*) ok "auto-start: tunnel starts immediately on create" ;;
-*) bad "created tunnel did not auto-start: $CREATED" ;;
+*'"status":"stopped"'*) ok "create returns the persisted tunnel before start" ;;
+*) bad "unexpected status after create: $CREATED" ;;
 esac
 
 LIST="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" http://localhost/api/tunnels)"
@@ -302,8 +292,12 @@ case "$LIST" in
 *) bad "list API did not report hasToken: $LIST" ;;
 esac
 
-curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" \
-    -X POST "http://localhost/api/tunnels/$TID/start" >/dev/null
+STARTED="$(curl -s --max-time 5 --unix-socket "$TRIM_APPDEST/app.sock" \
+    -X POST "http://localhost/api/tunnels/$TID/start")"
+case "$STARTED" in
+*'"ok":true'*) ok "start endpoint accepted the tunnel" ;;
+*) bad "start endpoint returned: $STARTED" ;;
+esac
 
 # cloudflared may exit quickly with a bogus token, so sample the process as soon
 # as it appears rather than after a fixed sleep.

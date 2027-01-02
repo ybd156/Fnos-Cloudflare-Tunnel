@@ -1,6 +1,6 @@
 //! Stamp the fnOS package version (cloudflared/manifest) into the binary.
 //! Cargo.toml keeps an internal semver; the user-visible version follows
-//! `YYYYMMDD.N` (the Nth package built that day).
+//! `YYYY.MDD.N` (year.month-day.Nth package built that day, e.g. 2027.102.1).
 use std::{env, fs, path::Path};
 
 fn main() {
