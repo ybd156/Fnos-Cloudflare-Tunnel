@@ -177,16 +177,15 @@ pub async fn update_binary(st: &Arc<AppState>) -> Result<Value, String> {
 /// Download routes for the official GitHub release asset. Mirrors only proxy
 /// the same URL; every response is still checked for ELF magic, size and a
 /// runnable `--version` before it can replace anything.
-fn update_candidates(asset: &str) -> Vec<(String, String)> {
-    let official = format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}");
-    let mut out = vec![("GitHub 官方".to_string(), official.clone())];
+fn with_mirrors(official: &str) -> Vec<(String, String)> {
+    let mut out = vec![("GitHub 官方".to_string(), official.to_string())];
     let prefixes: Vec<String> = match std::env::var("FNCFD_UPDATE_MIRRORS") {
         Ok(v) if !v.trim().is_empty() => v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
         _ => vec![
-            "https://ghfast.top".into(),
             "https://gh-proxy.com".into(),
-            "https://ghproxy.net".into(),
             "https://gh-proxy.org".into(),
+            "https://ghfast.top".into(),
+            "https://ghproxy.net".into(),
             "https://hub.gitmirror.com".into(),
             "https://ghproxy.cc".into(),
             "https://mirror.ghproxy.com".into(),
@@ -200,23 +199,38 @@ fn update_candidates(asset: &str) -> Vec<(String, String)> {
     out
 }
 
+fn update_candidates(asset: &str) -> Vec<(String, String)> {
+    let official = format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}");
+    with_mirrors(&official)
+}
+
 async fn latest_remote_version(client: &reqwest::Client) -> Option<String> {
-    // GitHub API is small and fast when reachable, but can be flaky from some
-    // networks; retry briefly before falling back to a full download.
-    for _ in 0..3 {
-        let resp = match tokio::time::timeout(Duration::from_secs(3), client.get("https://api.github.com/repos/cloudflare/cloudflared/releases/latest").header("Accept", "application/vnd.github+json").send()).await {
-            Ok(Ok(r)) if r.status().is_success() => r,
-            _ => { tokio::time::sleep(Duration::from_millis(250)).await; continue; }
-        };
-        if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(3), resp.json::<Value>()).await {
-            if let Some(tag) = v.get("tag_name").and_then(|x| x.as_str()) {
-                let tag = tag.trim().trim_start_matches('v');
-                if !tag.is_empty() { return Some(tag.to_string()); }
+    // Query the latest tag through the official API and mirrors concurrently;
+    // if every line fails we simply fall through to a full download.
+    let api = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
+    let mut set = tokio::task::JoinSet::new();
+    for (_, url) in with_mirrors(api) {
+        let c = client.clone();
+        set.spawn(async move {
+            let resp = match tokio::time::timeout(Duration::from_secs(5), c.get(&url).header("Accept", "application/vnd.github+json").send()).await {
+                Ok(Ok(r)) if r.status().is_success() => r,
+                _ => return None,
+            };
+            if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(5), resp.json::<Value>()).await {
+                if let Some(tag) = v.get("tag_name").and_then(|x| x.as_str()) {
+                    let tag = tag.trim().trim_start_matches('v');
+                    if !tag.is_empty() { return Some(tag.to_string()); }
+                }
             }
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+            None
+        });
     }
-    None
+    let mut found = None;
+    while let Some(joined) = set.join_next().await {
+        if let Ok(Some(v)) = joined { found = Some(v); break; }
+    }
+    set.abort_all();
+    found
 }
 
 async fn fetch_candidate(client: &reqwest::Client, url: &str) -> Result<bytes::Bytes, String> {

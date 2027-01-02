@@ -172,3 +172,12 @@ src/
 - 根目录仅保留：`.github/`、`app/`、`docs/`、`scripts/`、`server/`、`README.md`（以及隐藏的 `.gitignore`、`.gitattributes`）。
 - `scripts/build.sh`、`scripts/test-lifecycle.sh`、`scripts/release.sh`、`.github/workflows/build.yml`、`.gitignore`、`.gitattributes`、README、AGENTS、ARCHITECTURE 同步新路径；CI 中 cargo 命令改在 `server/` 下执行。
 - 仅目录与构建路径调整，应用产物未变，不单独发版；推送 `main` 后 CI「测试」「打包 .fpk」均通过。
+
+## 20. 应用更新检查走加速线路（2027-01-02）
+
+- 问题：设置页「应用更新」的检查仅请求 `https://api.github.com/.../releases/latest`，NAS 无法直连 GitHub API 时直接报错；下载虽已并发走多条加速线路，检查却仍卡在官方 API。
+- `server/src/appupdate.rs`：`fetch_release` 改为与下载一致的并发策略——官方 API 与所有加速前缀（gh-proxy.com、gh-proxy.org、ghfast.top、ghproxy.net、hub.gitmirror.com、ghproxy.cc、mirror.ghproxy.com，可用 `FNCFD_UPDATE_MIRRORS` 覆盖）同时请求同一 API 地址，首个返回合法版本 JSON 的线路胜出；全部失败时错误信息列出官方与加速线路均不可用，不再只提示确认访问 api.github.com。下载继续校验 gzip 头、文件大小。
+- `server/src/account.rs`：`cloudflared` 更新的远端版本快路径同样改为官方 API 与镜像并发（5 秒超时），全部失败则直接进入多线路下载，不再在官方 API 上串行重试 9 秒。
+- 前端设置页文案同步说明「检查与下载均走官方与多条加速线路并发」。
+- 新增 `release_metadata_candidates_include_official_and_mirrors` 测试，共 38 个单元测试通过；本机实测 `/api/app/update` 返回 200（约 0.25 秒）。
+- 发布 `2027.102.3`。

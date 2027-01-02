@@ -939,7 +939,7 @@ function settingsCardsHtml() {
   let auPill = '<span class="pill"><span class="pdot"></span>未检查</span>';
   if (au.error && !aui) auPill = '<span class="pill pill-err"><span class="pdot"></span>检查失败</span>';
   else if (aui) auPill = aui.hasUpdate ? '<span class="pill pill-warn"><span class="pdot"></span>有新版本</span>' : '<span class="pill pill-ok"><span class="pdot"></span>已是最新</span>';
-  let auDetail = '<div class="fhelp">当前运行 <b>' + esc(state.server.version || '—') + '</b>，点击「检查新版本」查询 GitHub 最新 Release。</div>';
+  let auDetail = '<div class="fhelp">当前运行 <b>' + esc(state.server.version || '—') + '</b>，点击「检查新版本」查询 GitHub 最新 Release（官方与多条加速线路并发，自动取最快可用的一条）。</div>';
   if (au.error) auDetail += '<div class="fhelp" style="color:var(--err);margin-top:4px">' + esc(au.error) + '</div>';
   if (aui) {
     auDetail = '<div class="fhelp">最新版本 ' + esc(aui.latest || '—') + (aui.publishedAt ? ' · 发布于 ' + esc(aui.publishedAt.slice(0, 10)) : '') + '；' + (aui.hasUpdate ? '可下载安装包后到飞牛应用中心手动安装，配置与隧道会保留。' : '当前运行版本已是最新。') + '</div>';
@@ -953,9 +953,9 @@ function settingsCardsHtml() {
     auDetail += '<div class="fhelp" style="margin-top:8px">安装包已保存到：</div><div class="pathbox" style="margin-top:4px">' + esc(aud.path || '') + '</div>' +
       '<div class="fhelp" style="margin-top:6px">打开飞牛应用中心 → 应用安装（手动安装）→ 选择上面的 fpk 覆盖安装；也可以 <a href="' + esc(apiUrl('app/package')) + '" download="' + esc(aud.name) + '">下载到本机</a>。</div>';
   }
-  const card5 = '<section class="scard"><div class="scard-head"><div class="ico-tile">' + ic('cloud') + '</div><div><div class="scard-title">应用更新</div><div class="scard-desc">检查 GitHub 最新版本，下载 fpk 后在飞牛应用中心手动安装</div></div><div style="margin-left:auto">' + auPill + '</div></div>' +
+  const card5 = '<section class="scard"><div class="scard-head"><div class="ico-tile">' + ic('cloud') + '</div><div><div class="scard-title">应用更新</div><div class="scard-desc">检查 GitHub 最新版本（官方与多条加速线路并发），下载 fpk 后在飞牛应用中心手动安装</div></div><div style="margin-left:auto">' + auPill + '</div></div>' +
     '<div class="frow"><div style="flex:1"><div class="flabel">应用版本</div>' + auDetail + '</div></div>' +
-    '<div class="frow"><div><div class="flabel">更新操作</div><div class="fhelp">下载走官方与多条加速线路并发，校验 gzip 头与文件大小；飞牛不支持第三方应用在应用内直接升级，需手动安装新包。</div></div><div class="inline-row" style="flex-wrap:wrap;justify-content:flex-end">' + auActions + '</div></div></section>';
+    '<div class="frow"><div><div class="flabel">更新操作</div><div class="fhelp">检查与下载均走官方与多条加速线路并发，校验 gzip 头与文件大小；飞牛不支持第三方应用在应用内直接升级，需手动安装新包。</div></div><div class="inline-row" style="flex-wrap:wrap;justify-content:flex-end">' + auActions + '</div></div></section>';
   return card5 + card1 + card2 + card3 + card4;
 }
 function savebarHtml() {

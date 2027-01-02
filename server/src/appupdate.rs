@@ -74,35 +74,66 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-async fn fetch_release(client: &reqwest::Client) -> Result<Value, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let mut last = String::from("未知错误");
-    for attempt in 0..3 {
-        let res = tokio::time::timeout(
-            Duration::from_secs(10),
-            client.get(&url).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28").send(),
-        ).await;
-        match res {
-            Ok(Ok(r)) => {
-                let st = r.status();
-                if st.is_success() {
-                    match tokio::time::timeout(Duration::from_secs(15), r.json::<Value>()).await {
-                        Ok(Ok(v)) => return Ok(v),
-                        Ok(Err(e)) => last = format!("解析响应失败：{}", brief(&e)),
-                        Err(_) => last = String::from("读取响应超时"),
+async fn fetch_release_one(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        client.get(url).header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28").send(),
+    ).await;
+    match res {
+        Ok(Ok(r)) => {
+            let st = r.status();
+            if st.is_success() {
+                match tokio::time::timeout(Duration::from_secs(15), r.json::<Value>()).await {
+                    Ok(Ok(v)) => {
+                        if v.get("tag_name").and_then(|x| x.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                            Ok(v)
+                        } else {
+                            Err(String::from("响应缺少版本信息"))
+                        }
                     }
-                } else if st.as_u16() == 404 {
-                    return Err(String::from("仓库尚未发布任何 Release"));
-                } else {
-                    last = format!("GitHub API 返回 HTTP {}", st.as_u16());
+                    Ok(Err(e)) => Err(format!("解析响应失败：{}", brief(&e))),
+                    Err(_) => Err(String::from("读取响应超时")),
                 }
+            } else if st.as_u16() == 404 {
+                Err(String::from("仓库尚未发布任何 Release"))
+            } else {
+                Err(format!("HTTP {}", st.as_u16()))
             }
-            Ok(Err(e)) => last = format!("连接失败：{}", brief(&e)),
-            Err(_) => last = String::from("连接超时"),
         }
-        if attempt < 2 { tokio::time::sleep(Duration::from_millis(500)).await; }
+        Ok(Err(e)) => Err(format!("连接失败：{}", brief(&e))),
+        Err(_) => Err(String::from("连接超时")),
     }
-    Err(format!("检查更新失败（{last}），请确认 NAS 能访问 api.github.com"))
+}
+
+/// Queries the latest Release through the official GitHub API and every
+/// acceleration prefix concurrently. Mirrors only proxy the same API URL;
+/// the first valid JSON response wins, so a blocked or slow api.github.com
+/// does not prevent update checks.
+async fn fetch_release(client: &reqwest::Client) -> Result<Value, String> {
+    let api = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let candidates = build_candidates(&api);
+    let mirror_count = candidates.len().saturating_sub(1);
+    let mut set = JoinSet::new();
+    for (label, url) in candidates {
+        let c = client.clone();
+        set.spawn(async move {
+            let r = fetch_release_one(&c, &url).await;
+            (label, r)
+        });
+    }
+    let mut errors: Vec<String> = Vec::new();
+    let mut winner: Option<Value> = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok((_, Ok(v))) => { winner = Some(v); break; }
+            Ok((label, Err(e))) => errors.push(format!("{label}：{e}")),
+            Err(e) => errors.push(format!("检查任务异常：{}", brief(&e))),
+        }
+    }
+    set.abort_all();
+    if let Some(v) = winner { return Ok(v); }
+    let detail: String = errors.join("；").chars().take(240).collect();
+    Err(format!("检查更新失败（官方与 {mirror_count} 条加速线路均不可用：{detail}），请检查 NAS 网络或配置 FNCFD_UPDATE_MIRRORS"))
 }
 
 fn pick_asset(rel: &Value) -> Option<(String, String, u64)> {
@@ -148,26 +179,30 @@ pub async fn check() -> Result<Value, String> {
     Ok(out)
 }
 
-fn build_candidates(official: &str) -> Vec<(String, String)> {
+fn candidates_with(official: &str, prefixes: &[String]) -> Vec<(String, String)> {
     let mut out = vec![(String::from("GitHub 官方"), official.to_owned())];
-    let prefixes: Vec<String> = match std::env::var("FNCFD_UPDATE_MIRRORS") {
-        Ok(v) if !v.trim().is_empty() => v.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
-        _ => vec![
-            "https://ghfast.top".into(),
-            "https://gh-proxy.com".into(),
-            "https://ghproxy.net".into(),
-            "https://gh-proxy.org".into(),
-            "https://hub.gitmirror.com".into(),
-            "https://ghproxy.cc".into(),
-            "https://mirror.ghproxy.com".into(),
-        ],
-    };
     for (i, prefix) in prefixes.iter().enumerate() {
         let p = prefix.trim_end_matches('/');
         if p.is_empty() { continue; }
         out.push((format!("加速线路 {}", i + 1), format!("{p}/{official}")));
     }
     out
+}
+
+fn build_candidates(official: &str) -> Vec<(String, String)> {
+    let prefixes: Vec<String> = match std::env::var("FNCFD_UPDATE_MIRRORS") {
+        Ok(v) if !v.trim().is_empty() => v.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
+        _ => vec![
+            "https://gh-proxy.com".into(),
+            "https://gh-proxy.org".into(),
+            "https://ghfast.top".into(),
+            "https://ghproxy.net".into(),
+            "https://hub.gitmirror.com".into(),
+            "https://ghproxy.cc".into(),
+            "https://mirror.ghproxy.com".into(),
+        ],
+    };
+    candidates_with(official, &prefixes)
 }
 
 pub fn validate_fpk(bytes: &[u8]) -> Result<(), String> {
@@ -323,5 +358,16 @@ mod tests {
     fn rejects_invalid_fpk_bytes() {
         assert!(validate_fpk(b"not a package").is_err());
         assert!(validate_fpk(&vec![0u8; MIN_FPK_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn release_metadata_candidates_include_official_and_mirrors() {
+        let official = "https://api.github.com/repos/ybd156/Fnos-Cloudflare-Tunnel/releases/latest";
+        let c = candidates_with(official, &["https://gh-proxy.com/".into(), "https://gh-proxy.org".into()]);
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].0, "GitHub 官方");
+        assert_eq!(c[0].1, official);
+        assert_eq!(c[1].1, format!("https://gh-proxy.com/{official}"));
+        assert_eq!(c[2].1, format!("https://gh-proxy.org/{official}"));
     }
 }
