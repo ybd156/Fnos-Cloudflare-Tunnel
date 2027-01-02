@@ -92,12 +92,12 @@ src/
 - `cargo build --release` 成功，产物 `cloudflared/app/bin/fncfd` 约 4.0MB，`--version` 正常。
 - 生命周期套件：配置合并/持久化、隧道 CRUD、快速/Token 隧道启停、崩溃退避、重启、日志脱敏、SSE 推送全部通过。
 - 浏览器实测：新建 Token/Quick 隧道、表单校验、设置保存与回滚、深色主题、390×844 移动端无横向溢出，控制台零错误。
-- `./build.sh --no-pack` 通过；安装 fnpack 后可直接产出 `.fpk`。
+- `./scripts/build.sh --no-pack` 通过；安装 fnpack 后可直接产出 `.fpk`。
 
 ## 9. 后续路线
 
 - [x] Rust 单元测试：`cargo test --locked` 覆盖配置合并/脱敏/持久化、日志环形缓冲、YAML 渲染与参数拼装、隧道校验、DNS 目标解析、路径原子写与日志截断（27 个用例）。
-- [ ] 用 Rust 重写 `tools/test-lifecycle.sh` 为集成测试（当前保留 shell 套件）。
+- [ ] 用 Rust 重写 `scripts/test-lifecycle.sh` 为集成测试（当前保留 shell 套件）。
 - [ ] 补充 SSE 断线重连的自动化用例与 100+ 隧道压力测试。
 - [ ] 前端拆分为可缓存的长缓存资源（hash 文件名）+ 首屏内联关键 CSS。
 - [ ] 图标提供 macOS/Windows 打包所需的多尺寸 ico/icns（如需）。
@@ -131,7 +131,7 @@ src/
 - 版本号采用 `YYYY.MDD.N`：年份 + 北京时间当天「月+两位日」（1 月 2 日 = `102`，11 月 2 日 = `1102`）+ 当天第 N 次修改。当天多次发版递增 N，并由 CI 删除当天旧的 Release/标签/资产，只保留当天最新包；不同日期全部保留。
 - 兼容旧 `YYYYMMDD.N`：`appupdate` 同时解析两种格式，同一天内新格式始终高于旧格式，确保老版本能收到新格式更新。CI 清理时同时匹配当天的旧格式标签，避免迁移当天残留多个包。
 - `build.rs` 读取 `cloudflared/manifest` 的 `version` 注入 `FNCFD_VERSION`，`fncfd --version` 与界面快照不再硬编码；`Cargo.toml` 保留内部 semver。
-- 新增 `tools/release.sh` 自动计算序号、写 manifest/changelog、提交、打标签并推送；`.github/workflows/build.yml` 新增同一天旧 Release 清理步骤。
+- 新增 `scripts/release.sh` 自动计算序号、写 manifest/changelog、提交、打标签并推送；`.github/workflows/build.yml` 新增同一天旧 Release 清理步骤。
 - 2.0.3 / 2.0.4 两个同日旧 semver Release 迁移合并为 `20270102.1`，随后统一切换到 `2027.102.1`。
 
 ## 15. 应用更新（20270102.2）
@@ -153,7 +153,14 @@ src/
 ## 17. 仓库精简
 
 - 删除未被任何文档或构建引用的 `FPK-SPEC.md`（1.x 调研期整理的 fnOS 规范副本）与过时的 `docs/DESIGN.md`（Node/Go 时代缺陷记录，内容已被 ARCHITECTURE / REFACTOR_PLAN 覆盖）。
-- `tools/test-lifecycle.sh` 删除已失效的 Go 编译分支与过期注释，直接使用 `build.sh` 产出的 `cloudflared/app/bin/fncfd`；按 Rust 运行时行为更新 5 处旧 Go 断言（`/api/snapshot`、`<base href>`、创建后由前端调用 start、`{"ok":true}` 响应）。
+- `scripts/test-lifecycle.sh` 删除已失效的 Go 编译分支与过期注释，直接使用 `build.sh` 产出的 `cloudflared/app/bin/fncfd`；按 Rust 运行时行为更新 5 处旧 Go 断言（`/api/snapshot`、`<base href>`、创建后由前端调用 start、`{"ok":true}` 响应）。
 - 安全回归修复：Token 隧道改为通过 `TUNNEL_TOKEN` 环境变量传给 cloudflared，不再放进 argv（避免 `/proc/<pid>/cmdline` 泄露）；单测断言 argv 不含 token。
 - 清理本地忽略产物：`target/`、`cloudflared/app/bin/`、`.toolchain/`（均由构建重新生成，不进入 Git）。
-- 验证：`cargo test --offline` 37 passed；`tools/test-lifecycle.sh` 55 passed / 0 failed。
+- 验证：`cargo test --offline` 37 passed；`scripts/test-lifecycle.sh` 55 passed / 0 failed。
+
+## 18. 目录整理与 README 重写（2027-01-02）
+
+- 构建、测试、发布脚本统一收进 `scripts/`：`build.sh`、`test-lifecycle.sh`、`release.sh`；根目录只保留工程配置、源码、应用包工程、文档与脚本目录。
+- `scripts/build.sh` 的仓库根目录改为脚本所在目录的上一级，CI、AGENTS 与文档中的命令路径同步更新。
+- 发布工作流改为：新版本 Release 发布成功后，删除仓库内其余所有旧 Release 与残留标签，只保留当前最新版本；同日本地旧标签一并清理。
+- 重写根目录 `README.md`：功能矩阵、安装升级、版本规则、完整目录说明、构建/测试/发布命令与维护文档入口。

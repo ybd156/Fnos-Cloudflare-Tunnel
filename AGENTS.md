@@ -21,8 +21,8 @@
 ```bash
 cargo build --release --locked
 cargo test --locked
-./build.sh --no-pack --skip-fetch
-setsid bash tools/test-lifecycle.sh
+./scripts/build.sh --no-pack --skip-fetch
+setsid bash scripts/test-lifecycle.sh
 ```
 
 ## 坑
@@ -35,5 +35,5 @@ setsid bash tools/test-lifecycle.sh
 
 - 版本号格式 `YYYY.MDD.N`，例如 `2027.102.1`：年份 + 北京时间当天「月+两位日」（1 月 2 日记为 `102`，11 月 2 日记为 `1102`）+ 当天第几次发版 `N`（从 1 递增）。
 - 同一天再次发版必须递增 `N`，CI 会自动删除当天旧的 GitHub Release 与标签，只保留当天最新包；不同日期的包全部保留。
-- 发版统一用 `./tools/release.sh "更新说明"`（先提交代码改动）：脚本自动计算当天序号、写入 manifest 的 version 与 changelog、提交、打 `v<版本>` 标签并推送，CI 负责打包与清理旧包。
+- 发版统一用 `./scripts/release.sh "更新说明"`（先提交代码改动）：脚本自动计算当天序号、写入 manifest 的 version 与 changelog、提交、打 `v<版本>` 标签并推送，CI 负责打包与清理旧包。
 - `fncfd --version` 与界面版本号由 `build.rs` 从 manifest 注入，不要手工改 `src/main.rs` 的版本字符串。

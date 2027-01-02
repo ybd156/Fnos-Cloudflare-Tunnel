@@ -19,7 +19,7 @@
 #
 # Run it under setsid so that any process-group signal stays inside the test:
 #
-#   setsid ./tools/test-lifecycle.sh
+#   setsid ./scripts/test-lifecycle.sh
 #
 set -uo pipefail
 
@@ -117,11 +117,11 @@ STUB
 }
 
 # The service is the Rust binary produced by build.sh. Use it directly so the
-# suite tests the built working tree; run ./build.sh --no-pack --skip-fetch first.
+# suite tests the built working tree; run ./scripts/build.sh --no-pack --skip-fetch first.
 build_server_binary() {
     local out="$APPS/target/bin/fncfd"
     if [ ! -x "$SRC/app/bin/fncfd" ]; then
-        echo "FATAL: cloudflared/app/bin/fncfd is missing; run ./build.sh --no-pack --skip-fetch first" >&2
+        echo "FATAL: cloudflared/app/bin/fncfd is missing; run ./scripts/build.sh --no-pack --skip-fetch first" >&2
         exit 1
     fi
     cp "$SRC/app/bin/fncfd" "$out"

@@ -2,17 +2,17 @@
 #
 # Build the Cloudflare Tunnel .fpk package for fnOS (Rust runtime).
 #
-#   ./build.sh                 release build + validations, then pack with fnpack
-#   ./build.sh --no-pack       stop after validations (no fnpack needed)
-#   ./build.sh --debug         faster unoptimised build (development)
-#   ./build.sh --skip-fetch    do not download cloudflared when it is absent
+#   ./scripts/build.sh                 release build + validations, then pack with fnpack
+#   ./scripts/build.sh --no-pack       stop after validations (no fnpack needed)
+#   ./scripts/build.sh --debug         faster unoptimised build (development)
+#   ./scripts/build.sh --skip-fetch    do not download cloudflared when it is absent
 #
 # Requirements: Rust toolchain (cargo/rustc). For packing: the official `fnpack`
 # utility (https://developer.fnnas.com/docs/cli/fnpack), or set FNPACK=/path/to/fnpack.
 # `node` is optional and only used for `node --check` on the frontend bundle.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 NO_PACK=0
