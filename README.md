@@ -29,11 +29,6 @@
 
 从 1.4.x 升级保留原有 `config.json`、隧道与账户凭据。
 
-## 版本规则
-
-- 格式 `年.月日.当日序号`，如 `2027.102.2`；同日多次发布序号递增。
-- 每次发布由 CI 测试、打包并发布 `.fpk`，随后清理全部旧 Release 与标签，只保留最新版本。
-
 ## 开发
 
 需要 Rust stable；打包需要 [`fnpack`](https://developer.fnnas.com/docs/cli/fnpack)（`FNPACK=/path/to/fnpack` 可指定）；`node` 可选。
