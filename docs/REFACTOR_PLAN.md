@@ -171,4 +171,4 @@ src/
 - fnOS 应用包移入 `app/cloudflared/`（目录名仍等于 `appname`）；`AGENTS.md` 移入 `docs/AGENTS.md`。
 - 根目录仅保留：`.github/`、`app/`、`docs/`、`scripts/`、`server/`、`README.md`（以及隐藏的 `.gitignore`、`.gitattributes`）。
 - `scripts/build.sh`、`scripts/test-lifecycle.sh`、`scripts/release.sh`、`.github/workflows/build.yml`、`.gitignore`、`.gitattributes`、README、AGENTS、ARCHITECTURE 同步新路径；CI 中 cargo 命令改在 `server/` 下执行。
-- 构建、单测、生命周期测试与 CI 验证后，发布 `2027.102.3`。
+- 仅目录与构建路径调整，应用产物未变，不单独发版；推送 `main` 后 CI「测试」「打包 .fpk」均通过。
