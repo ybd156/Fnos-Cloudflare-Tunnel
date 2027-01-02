@@ -76,7 +76,7 @@ src/
 - **语义**：两枚相扣的圆环代表 NAS 与 Cloudflare 边缘之间的加密通道（Tunnel = 链接），交叠处发光；不画云、不画服务器、不画拱门或洞口。
 - **配色**：深墨蓝底（#151F36 → #05070D）+ 极光青蓝渐变环（#5EE7FF → #4F8CFF → #9B6BFF）+ 暖象牙金环（#FFF1D6 → #FFC978 → #FF9F43）；冷色极光为主、暖金点缀，与旧橙色稿彻底区分。
 - **工艺**：512 栅格矢量；两枚 44px 描边圆环相交，顶部高光弧线、柔和投影与外发光；在 64 / 32 / 24px 下仍保持清晰的相扣双环剪影。
-- **源文件**：`cloudflared/ICON.svg`；产物 `ICON.PNG`(64)、`ICON_256.PNG`(256)、`app/www/icon.png`(64)。
+- **源文件**：`app/cloudflared/ICON.svg`；产物 `ICON.PNG`(64)、`ICON_256.PNG`(256)、`app/www/icon.png`(64)。
 - 早期试稿（橙底白云箭头、隧道拱门、云+NAS）均已废弃；设计过程保留在 `design/icon-shapes.html`。
 
 ## 7. 实施步骤（已完成）
@@ -89,7 +89,7 @@ src/
 
 ## 8. 验证与验收
 
-- `cargo build --release` 成功，产物 `cloudflared/app/bin/fncfd` 约 4.0MB，`--version` 正常。
+- `cargo build --release` 成功，产物 `app/cloudflared/app/bin/fncfd` 约 4.0MB，`--version` 正常。
 - 生命周期套件：配置合并/持久化、隧道 CRUD、快速/Token 隧道启停、崩溃退避、重启、日志脱敏、SSE 推送全部通过。
 - 浏览器实测：新建 Token/Quick 隧道、表单校验、设置保存与回滚、深色主题、390×844 移动端无横向溢出，控制台零错误。
 - `./scripts/build.sh --no-pack` 通过；安装 fnpack 后可直接产出 `.fpk`。
@@ -112,7 +112,7 @@ src/
 ## 11. 2.0.2 修复记录
 
 - **fnOS 桌面端空白页**：网关以 `/app/cloudflared`（无尾斜杠）打开时，`index.html` 的相对资源被解析到 `/app/style.css` 与 `/app/app.js` 而 404。现改为 `<base href="%%CF_BASE%%/">` 占位，由服务端按请求实际前缀注入（裸端口注入 `/`），并修正前缀边界匹配（`/app/cloudflared2` 不再误剥离）。
-- **桌面窗口旧图标**：`cloudflared/app/ui/images/icon_64.png` 与 `icon_256.png` 仍是 1.4.x 橙色旧图标，已同步为「双环」新图标。
+- **桌面窗口旧图标**：`app/cloudflared/app/ui/images/icon_64.png` 与 `icon_256.png` 仍是 1.4.x 橙色旧图标，已同步为「双环」新图标。
 - 新增 3 个回归测试（`http::tests`），单元测试共 30 个。
 
 ## 12. 2.0.3 修复记录
@@ -130,7 +130,7 @@ src/
 
 - 版本号采用 `YYYY.MDD.N`：年份 + 北京时间当天「月+两位日」（1 月 2 日 = `102`，11 月 2 日 = `1102`）+ 当天第 N 次修改。当天多次发版递增 N，并由 CI 删除当天旧的 Release/标签/资产，只保留当天最新包；不同日期全部保留。
 - 兼容旧 `YYYYMMDD.N`：`appupdate` 同时解析两种格式，同一天内新格式始终高于旧格式，确保老版本能收到新格式更新。CI 清理时同时匹配当天的旧格式标签，避免迁移当天残留多个包。
-- `build.rs` 读取 `cloudflared/manifest` 的 `version` 注入 `FNCFD_VERSION`，`fncfd --version` 与界面快照不再硬编码；`Cargo.toml` 保留内部 semver。
+- `build.rs` 读取 `app/cloudflared/manifest` 的 `version` 注入 `FNCFD_VERSION`，`fncfd --version` 与界面快照不再硬编码；`Cargo.toml` 保留内部 semver。
 - 新增 `scripts/release.sh` 自动计算序号、写 manifest/changelog、提交、打标签并推送；`.github/workflows/build.yml` 新增同一天旧 Release 清理步骤。
 - 2.0.3 / 2.0.4 两个同日旧 semver Release 迁移合并为 `20270102.1`，随后统一切换到 `2027.102.1`。
 
@@ -153,7 +153,7 @@ src/
 ## 17. 仓库精简
 
 - 删除未被任何文档或构建引用的 `FPK-SPEC.md`（1.x 调研期整理的 fnOS 规范副本）与过时的 `docs/DESIGN.md`（Node/Go 时代缺陷记录，内容已被 ARCHITECTURE / REFACTOR_PLAN 覆盖）。
-- `scripts/test-lifecycle.sh` 删除已失效的 Go 编译分支与过期注释，直接使用 `build.sh` 产出的 `cloudflared/app/bin/fncfd`；按 Rust 运行时行为更新 5 处旧 Go 断言（`/api/snapshot`、`<base href>`、创建后由前端调用 start、`{"ok":true}` 响应）。
+- `scripts/test-lifecycle.sh` 删除已失效的 Go 编译分支与过期注释，直接使用 `build.sh` 产出的 `app/cloudflared/app/bin/fncfd`；按 Rust 运行时行为更新 5 处旧 Go 断言（`/api/snapshot`、`<base href>`、创建后由前端调用 start、`{"ok":true}` 响应）。
 - 安全回归修复：Token 隧道改为通过 `TUNNEL_TOKEN` 环境变量传给 cloudflared，不再放进 argv（避免 `/proc/<pid>/cmdline` 泄露）；单测断言 argv 不含 token。
 - 清理本地忽略产物：`target/`、`cloudflared/app/bin/`、`.toolchain/`（均由构建重新生成，不进入 Git）。
 - 验证：`cargo test --offline` 37 passed；`scripts/test-lifecycle.sh` 55 passed / 0 failed。
@@ -164,3 +164,11 @@ src/
 - `scripts/build.sh` 的仓库根目录改为脚本所在目录的上一级，CI、AGENTS 与文档中的命令路径同步更新。
 - 发布工作流改为：新版本 Release 发布成功后，删除仓库内其余所有旧 Release 与残留标签，只保留当前最新版本；同日本地旧标签一并清理。
 - 重写根目录 `README.md`：功能矩阵、安装升级、版本规则、完整目录说明、构建/测试/发布命令与维护文档入口。
+
+## 19. 根目录最终布局（2027-01-02）
+
+- Rust 后端整体移入 `server/`：`Cargo.toml`、`Cargo.lock`、`build.rs`、`src/`；`build.rs` 改读 `../app/cloudflared/manifest`，`src/http.rs` 内嵌资源路径改 `../../app/cloudflared/app/www/...`。
+- fnOS 应用包移入 `app/cloudflared/`（目录名仍等于 `appname`）；`AGENTS.md` 移入 `docs/AGENTS.md`。
+- 根目录仅保留：`.github/`、`app/`、`docs/`、`scripts/`、`server/`、`README.md`（以及隐藏的 `.gitignore`、`.gitattributes`）。
+- `scripts/build.sh`、`scripts/test-lifecycle.sh`、`scripts/release.sh`、`.github/workflows/build.yml`、`.gitignore`、`.gitattributes`、README、AGENTS、ARCHITECTURE 同步新路径；CI 中 cargo 命令改在 `server/` 下执行。
+- 构建、单测、生命周期测试与 CI 验证后，发布 `2027.102.3`。

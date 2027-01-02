@@ -33,10 +33,10 @@ fn ok(v: serde_json::Value) -> Resp { json(StatusCode::OK, v) }
 fn err(status: StatusCode, msg: impl Into<String>) -> Resp { json(status, serde_json::json!({"error": msg.into()})) }
 
 struct Asset { name: &'static str, ct: &'static str, data: &'static [u8], gz: OnceLock<Vec<u8>> }
-static INDEX: Asset = Asset { name: "index.html", ct: "text/html; charset=utf-8", data: include_bytes!("../cloudflared/app/www/index.html"), gz: OnceLock::new() };
-static APP_JS: Asset = Asset { name: "app.js", ct: "text/javascript; charset=utf-8", data: include_bytes!("../cloudflared/app/www/app.js"), gz: OnceLock::new() };
-static STYLE: Asset = Asset { name: "style.css", ct: "text/css; charset=utf-8", data: include_bytes!("../cloudflared/app/www/style.css"), gz: OnceLock::new() };
-static ICON: Asset = Asset { name: "icon2.png", ct: "image/png", data: include_bytes!("../cloudflared/app/www/icon2.png"), gz: OnceLock::new() };
+static INDEX: Asset = Asset { name: "index.html", ct: "text/html; charset=utf-8", data: include_bytes!("../../app/cloudflared/app/www/index.html"), gz: OnceLock::new() };
+static APP_JS: Asset = Asset { name: "app.js", ct: "text/javascript; charset=utf-8", data: include_bytes!("../../app/cloudflared/app/www/app.js"), gz: OnceLock::new() };
+static STYLE: Asset = Asset { name: "style.css", ct: "text/css; charset=utf-8", data: include_bytes!("../../app/cloudflared/app/www/style.css"), gz: OnceLock::new() };
+static ICON: Asset = Asset { name: "icon2.png", ct: "image/png", data: include_bytes!("../../app/cloudflared/app/www/icon2.png"), gz: OnceLock::new() };
 
 fn asset_for(path: &str) -> Option<&'static Asset> {
     match path {

@@ -48,26 +48,26 @@ fi
 CF_VERSION="2026.12.2"
 CF_ASSET="cloudflared-linux-amd64"
 CF_SHA256="758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
-CF_DEST="$ROOT/cloudflared/app/bin/cloudflared"
+CF_DEST="$ROOT/app/cloudflared/app/bin/cloudflared"
 
 step "Building fncfd ($PROFILE)"
 if [ "$PROFILE" = "release" ]; then
-    "$CARGO_BIN" build --release --locked
-    BUILT="$ROOT/target/release/fncfd"
+    (cd "$ROOT/server" && "$CARGO_BIN" build --release --locked)
+    BUILT="$ROOT/server/target/release/fncfd"
 else
-    "$CARGO_BIN" build --locked
-    BUILT="$ROOT/target/debug/fncfd"
+    (cd "$ROOT/server" && "$CARGO_BIN" build --locked)
+    BUILT="$ROOT/server/target/debug/fncfd"
 fi
 [ -x "$BUILT" ] || fail "build did not produce $BUILT"
 
 step "Installing service binary into payload"
-mkdir -p "$ROOT/cloudflared/app/bin"
-install -m 0755 "$BUILT" "$ROOT/cloudflared/app/bin/fncfd"
-"$ROOT/cloudflared/app/bin/fncfd" --version || fail "fncfd --version failed"
+mkdir -p "$ROOT/app/cloudflared/app/bin"
+install -m 0755 "$BUILT" "$ROOT/app/cloudflared/app/bin/fncfd"
+"$ROOT/app/cloudflared/app/bin/fncfd" --version || fail "fncfd --version failed"
 
 step "Validating frontend syntax"
 if command -v node >/dev/null 2>&1; then
-    node --check "$ROOT/cloudflared/app/www/app.js"
+    node --check "$ROOT/app/cloudflared/app/www/app.js"
     echo "app.js: syntax OK"
 else
     echo "node not found; skipping syntax check"
@@ -80,7 +80,7 @@ if [ ! -x "$CF_DEST" ]; then
     else
         URL="https://github.com/cloudflare/cloudflared/releases/download/${CF_VERSION}/${CF_ASSET}"
         echo "downloading cloudflared ${CF_VERSION} ..."
-        TMP="$(mktemp "$ROOT/cloudflared/app/bin/.cloudflared.XXXXXX")"
+        TMP="$(mktemp "$ROOT/app/cloudflared/app/bin/.cloudflared.XXXXXX")"
         trap 'rm -f "$TMP"' EXIT
         curl -fL --retry 3 --connect-timeout 20 -o "$TMP" "$URL" || fail "download failed: $URL"
         GOT="$(sha256sum "$TMP" | awk '{print $1}')"
@@ -105,11 +105,11 @@ REQUIRED=(
     app/bin/fncfd app/www/index.html app/www/style.css app/www/app.js app/www/icon2.png
 )
 for f in "${REQUIRED[@]}"; do
-    [ -f "$ROOT/cloudflared/$f" ] || fail "missing payload file: cloudflared/$f"
+    [ -f "$ROOT/app/cloudflared/$f" ] || fail "missing payload file: app/cloudflared/$f"
 done
-MANIFEST_VERSION="$(sed -n 's/^version = //p' "$ROOT/cloudflared/manifest" | head -n1)"
+MANIFEST_VERSION="$(sed -n 's/^version = //p' "$ROOT/app/cloudflared/manifest" | head -n1)"
 echo "$MANIFEST_VERSION" | grep -Eq '^[0-9]{4}\.[1-9][0-9]{2,3}\.[1-9][0-9]*$' || fail "manifest version must be YYYY.MDD.N (e.g. 2027.102.1): ${MANIFEST_VERSION:-<empty>}"
-"$ROOT/cloudflared/app/bin/fncfd" --version | grep -Fq "fncfd ${MANIFEST_VERSION} " || fail "binary version does not match manifest ${MANIFEST_VERSION}"
+"$ROOT/app/cloudflared/app/bin/fncfd" --version | grep -Fq "fncfd ${MANIFEST_VERSION} " || fail "binary version does not match manifest ${MANIFEST_VERSION}"
 echo "payload: ${#REQUIRED[@]} required files present (version ${MANIFEST_VERSION})"
 
 if [ "$NO_PACK" = "1" ]; then
@@ -127,7 +127,7 @@ fi
 # fnpack writes <app>.fpk into the current working directory (not next to -d).
 # Collect it under dist/ so the CI and release steps have one stable location.
 rm -f "$ROOT/cloudflared.fpk"
-"$FNPACK_BIN" build -d "$ROOT/cloudflared"
+"$FNPACK_BIN" build -d "$ROOT/app/cloudflared"
 mkdir -p "$ROOT/dist"
 mv -f "$ROOT/cloudflared.fpk" "$ROOT/dist/cloudflared.fpk"
 ls -lh "$ROOT/dist"/*.fpk

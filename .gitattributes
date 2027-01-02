@@ -5,6 +5,6 @@
 * text=auto eol=lf
 
 # The bundled cloudflared binary and the icons are not text; never normalise.
-cloudflared/app/bin/cloudflared binary
+app/cloudflared/app/bin/cloudflared binary
 *.png binary
 *.fpk binary

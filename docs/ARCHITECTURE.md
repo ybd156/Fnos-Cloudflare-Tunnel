@@ -2,7 +2,7 @@
 
 ## 运行形态
 
-- 单个可执行文件 `fncfd`（`cloudflared/app/bin/fncfd`，由 `build.sh` 从 `src/` 构建）。
+- 单个可执行文件 `fncfd`（`app/cloudflared/app/bin/fncfd`，由 `scripts/build.sh` 从 `server/src/` 构建）。
 - 启动：加载 `TRIM_*` 路径 → 读 `config.json` → 获取单实例文件锁并写 `server.pid` → 初始化日志 → 恢复上次运行/开机自启的隧道 → 监听 `$TRIM_APPDEST/app.sock`（Unix Socket，HTTP/1.1）。
 - 网关把 `GATEWAY_PREFIX`（如 `/app/cloudflared`）前缀的请求反代到该 socket；服务同时兼容带前缀与不带前缀的路径。
 - 每个隧道一个 `cloudflared` 子进程；服务退出时等待并清理子进程。
@@ -16,7 +16,7 @@ main → http → { tunnels, account, dns, logs, cloudflared, state, config, pat
        state → config / paths / logs
 ```
 
-| 模块 | 职责 |
+| 模块（`server/src/`） | 职责 |
 | --- | --- |
 | `paths.rs` | `TRIM_*` 环境变量解析；数据目录、配置、日志、凭据、内置/已更新 cloudflared 的路径选择；资源上限 |
 | `config.rs` | `Config { settings, tunnels }`、`Settings`、`Tunnel`、`Ingress` 模型；默认值、规范化、原子写与合并写 |
@@ -43,7 +43,7 @@ main → http → { tunnels, account, dns, logs, cloudflared, state, config, pat
 
 ## 前端
 
-- `cloudflared/app/www/{index.html,style.css,app.js,icon.png}`，无构建步骤，`include_bytes!` 编译进二进制。
+- `app/cloudflared/app/www/{index.html,style.css,app.js,icon2.png}`，无构建步骤，`include_bytes!` 编译进二进制。
 - `index.html` 仅含壳结构与加载 app.js/style.css；`app.js` 内含轻量 hyperscript 渲染、状态归一化、SSE 客户端、向导表单校验、事件委托。
 - 主题通过 `html[data-theme]` + CSS 变量切换，选择保存在 localStorage。
 
@@ -51,5 +51,5 @@ main → http → { tunnels, account, dns, logs, cloudflared, state, config, pat
 
 - `config.json` 字段、默认值、合并写语义与 1.4.x 相同。
 - `TRIM_APPDEST`、`TRIM_PKG*`、`GATEWAY_PREFIX`、`TRIM_SERVICE_PORT` 等环境变量保持有效。
-- 生命周期脚本 `cloudflared/cmd/*` 与向导文件不改；`fncfd --version`、`fncfd config-set` 输出契约保持。
+- 生命周期脚本 `app/cloudflared/cmd/*` 与向导文件不改；`fncfd --version`、`fncfd config-set` 输出契约保持。
 - 打包目录名必须等于 `appname = cloudflared`。

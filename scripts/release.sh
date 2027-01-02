@@ -13,14 +13,14 @@ cd "$ROOT"
 NOTE="$1"
 if [ -n "$(git status --porcelain)" ]; then echo "ERROR: 工作区不干净，请先提交代码改动" >&2; exit 1; fi
 TODAY="$(TZ=Asia/Shanghai date +%Y.%-m%d)"
-CUR="$(sed -n 's/^version = //p' cloudflared/manifest | head -n1)"
+CUR="$(sed -n 's/^version = //p' app/cloudflared/manifest | head -n1)"
 PREFIX="${TODAY}."
 if [[ "$CUR" == "$PREFIX"* ]] && [[ "${CUR#"$PREFIX"}" =~ ^[0-9]+$ ]]; then N=$(( ${CUR#"$PREFIX"} + 1 )); else N=1; fi
 VER="${TODAY}.${N}"
 python3 - "$VER" "$NOTE" <<'PY'
 import sys
 ver, note = sys.argv[1], sys.argv[2]
-p='cloudflared/manifest'; s=open(p,encoding='utf-8').read()
+p='app/cloudflared/manifest'; s=open(p,encoding='utf-8').read()
 import re
 s2, n = re.subn(r'(?m)^version = .*$', 'version = '+ver, s, count=1)
 assert n==1; s=s2
@@ -28,7 +28,7 @@ s2, n = re.subn(r'(?m)^changelog = ', 'changelog = '+ver+' '+note+'<br /><br />'
 assert n==1; s=s2
 open(p,'w',encoding='utf-8').write(s)
 PY
-git add cloudflared/manifest
+git add app/cloudflared/manifest
 git commit -q -m "release: ${VER}"
 git tag -a "v${VER}" -m "v${VER}: ${NOTE}"
 git push origin main

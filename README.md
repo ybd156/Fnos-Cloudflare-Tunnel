@@ -41,7 +41,7 @@
 ```bash
 ./scripts/build.sh                 # release 构建 + 校验 + 打包 → dist/cloudflared.fpk
 ./scripts/build.sh --no-pack       # 只构建与校验
-cargo test --locked                # 单元测试
+(cd server && cargo test --locked) # 单元测试
 setsid bash scripts/test-lifecycle.sh   # 生命周期测试（需先构建）
 ./scripts/release.sh "更新说明"     # 发版（工作区需干净）
 ```
@@ -49,21 +49,20 @@ setsid bash scripts/test-lifecycle.sh   # 生命周期测试（需先构建）
 ## 目录
 
 ```text
-├── src/                 # Rust 后端（HTTP/SSE、进程守护、隧道、账户、更新）
-├── cloudflared/         # fnOS 应用包：manifest、图标、生命周期脚本、app/www 前端
+├── server/              # Rust 后端（Cargo 工程：src、build.rs、Cargo.toml/lock）
+├── app/cloudflared/     # fnOS 应用包：manifest、图标、cmd/、app/ui、app/www 前端
 ├── scripts/             # build.sh / test-lifecycle.sh / release.sh
-├── docs/                # ARCHITECTURE.md / REFACTOR_PLAN.md / screenshots
-├── Cargo.toml / build.rs
-└── AGENTS.md            # 维护约束
+├── docs/                # ARCHITECTURE.md / REFACTOR_PLAN.md / AGENTS.md / screenshots
+└── README.md
 ```
 
-修改 `src/` 或 `cloudflared/app/www/` 后必须重新构建（前端资源编译进二进制）。
+修改 `server/src/` 或 `app/cloudflared/app/www/` 后必须重新构建（前端资源编译进二进制）。
 
 ## 文档
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [重构与变更记录](docs/REFACTOR_PLAN.md)
-- [维护约定](AGENTS.md)
+- [维护约定](docs/AGENTS.md)
 
 ## 许可
 

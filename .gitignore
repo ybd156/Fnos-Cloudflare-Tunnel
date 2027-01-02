@@ -7,11 +7,11 @@ work/
 # The bundled cloudflared binary: a ~40MB third-party build that upstream already
 # publishes. build.sh downloads the pinned release and verifies its SHA-256
 # before use; the packaged .fpk ships as a GitHub Release asset.
-cloudflared/app/bin/cloudflared
+app/cloudflared/app/bin/cloudflared
 
 # The service binary is a build artefact too: build.sh compiles it from src/
 # with cargo (release, LTO, strip) into the payload.
-cloudflared/app/bin/fncfd
+app/cloudflared/app/bin/fncfd
 
 # OS / editor noise
 .DS_Store
@@ -24,4 +24,4 @@ Thumbs.db
 repo.zip
 
 # Rust build output
-/target/
+/server/target/

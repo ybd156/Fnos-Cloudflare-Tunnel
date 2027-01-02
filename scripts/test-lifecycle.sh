@@ -8,7 +8,7 @@
 # It exercises the whole install -> start -> status -> config -> uninstall path
 # for real, rather than only syntax-checking the scripts.
 #
-# The service is the Rust binary produced by build.sh (cloudflared/app/bin/fncfd).
+# The service is the Rust binary produced by build.sh (app/cloudflared/app/bin/fncfd).
 # The suite copies it into the scratch layout so it always tests the built
 # working tree, and replaces the 38MB upstream cloudflared with a stub -- the
 # lifecycle scripts only need it to exist, be executable, answer --version, and
@@ -24,7 +24,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$ROOT/cloudflared"
+SRC="$ROOT/app/cloudflared"
 # The service binds a Unix socket inside the payload directory, and AF_UNIX
 # caps sun_path at 108 bytes. A CI checkout lives under
 # /home/runner/work/<repo>/<repo>/, which made the socket path 113 bytes: bind
@@ -121,7 +121,7 @@ STUB
 build_server_binary() {
     local out="$APPS/target/bin/fncfd"
     if [ ! -x "$SRC/app/bin/fncfd" ]; then
-        echo "FATAL: cloudflared/app/bin/fncfd is missing; run ./scripts/build.sh --no-pack --skip-fetch first" >&2
+        echo "FATAL: app/cloudflared/app/bin/fncfd is missing; run ./scripts/build.sh --no-pack --skip-fetch first" >&2
         exit 1
     fi
     cp "$SRC/app/bin/fncfd" "$out"
